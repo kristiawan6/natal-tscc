@@ -26,3 +26,19 @@ export const church = {
   ],
   youtube: "https://www.youtube.com/@gbisohopancoran-rayon1i174",
 };
+
+/** How to register and come in, shown on the home page and in the "Tata Cara & Ketentuan" popup. */
+export const steps = [
+  "Tekan \"Daftar Ibadah Natal\" lalu masukkan nomor HP yang aktif.",
+  "Isi email, nama jemaat (maksimal 4 orang), lalu pilih jam ibadah.",
+  "Setelah berhasil, simpan QR tiket dan bagikan kepada setiap jemaat yang Anda daftarkan.",
+  "Saat datang, tunjukkan QR kepada usher di pintu masuk. Lupa membawa QR? Sebutkan nama atau nomor HP kepada usher.",
+];
+
+export const rules = [
+  "Satu nomor HP untuk satu pendaftaran, maksimal 4 jemaat. Setiap nama harus berbeda.",
+  "Satu QR berlaku untuk semua nama dalam pendaftaran; usher mencatat kehadiran setiap nama.",
+  "Hadir sesuai jam ibadah yang dipilih. Kursi terbatas sesuai kuota tiap jam ibadah.",
+  "Ubah atau batalkan pendaftaran lewat \"Cek Pendaftaran\" dengan email yang dipakai saat mendaftar.",
+  "Mohon hadir apabila sudah mendaftar. Jika berhalangan, batalkan agar kursi dapat dipakai jemaat lain.",
+];

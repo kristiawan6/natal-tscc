@@ -96,6 +96,25 @@ export function celebrate(title: string, body: HTMLElement, button: string) {
   return popup().fire({ icon: "success", iconColor: GOLD, title, html: body, confirmButtonText: button, customClass: { confirmButton: btn.gold } });
 }
 
+/** Steps and rules, for anyone who wants to read them again before filling in the form. */
+export function guide(steps: string[], rules: string[]) {
+  const list = (tag: "ol" | "ul", items: string[]) =>
+    el(tag, `${tag === "ol" ? "list-decimal" : "list-disc"} space-y-2 pl-5 text-left marker:text-gold`, ...items.map((t) => el("li", "", t)));
+  return popup().fire({
+    icon: "info",
+    iconColor: GOLD,
+    title: "Tata Cara & Ketentuan",
+    html: el("div", "text-left",
+      el("p", "font-semibold text-white", "Tata cara"),
+      el("div", "mt-2", list("ol", steps)),
+      el("p", "mt-5 font-semibold text-white", "Ketentuan"),
+      el("div", "mt-2", list("ul", rules)),
+    ),
+    confirmButtonText: "Mengerti",
+    customClass: { confirmButton: btn.gold },
+  });
+}
+
 export function fail(title: string, text: string) {
   return popup().fire({ icon: "error", title, text, confirmButtonText: "Mengerti", customClass: { confirmButton: btn.gold } });
 }

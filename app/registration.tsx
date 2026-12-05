@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate, AnimatePresence, motion, MotionConfig, useInView, useReducedMotion } from "motion/react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Plus, QrCode, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Info, Plus, QrCode, X } from "lucide-react";
 import { GooeyToaster, gooeyToast } from "goey-toast";
 import "goey-toast/styles.css";
 import { Ticket } from "@/components/ticket";
 import { btn, Footer, Header, Scene, Village } from "@/components/ui";
 import type { Art } from "@/lib/art";
-import { event } from "@/lib/event";
-import { askEmail, celebrate, confirm, el, fail } from "@/lib/popup";
+import { event, rules, steps } from "@/lib/event";
+import { askEmail, celebrate, confirm, el, fail, guide } from "@/lib/popup";
 import { cleanNames, DUPLICATE, hasDuplicate, isEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "@/lib/rules";
 
 type View =
@@ -243,20 +243,33 @@ function Home({ art, services, error, go }: { art: Art; services: Service[] | nu
         </section>
       )}
 
-      <section aria-labelledby="info" className="mx-auto mb-20 mt-16 grid max-w-5xl gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12">
-        <motion.h2 {...inView()} id="info" className="font-display text-3xl font-extrabold tracking-tight">Informasi Penting</motion.h2>
-        <ol className="space-y-4 border-l-2 border-gold pl-5">
-          {[
-            "Satu nomor HP hanya dapat digunakan untuk satu pendaftaran.",
-            "Mohon hadir apabila sudah melakukan pendaftaran.",
-            "Pendaftaran dapat diubah jam ibadahnya selama kuota tersedia.",
-          ].map((t, i) => (
-            <motion.li key={i} {...inView(i + 1)} className="flex gap-3 text-lg leading-relaxed text-white/85">
-              <span className="font-display font-extrabold tabular-nums text-gold" aria-hidden>{i + 1}.</span>
-              {t}
-            </motion.li>
-          ))}
-        </ol>
+      <section aria-labelledby="info" className="mx-auto mb-20 mt-16 max-w-5xl">
+        <motion.h2 {...inView()} id="info" className="font-display text-3xl font-extrabold tracking-tight">Tata Cara &amp; Ketentuan</motion.h2>
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          <motion.div {...inView(1)} className="rounded-2xl border border-white/10 bg-navy p-6">
+            <h3 className="font-display text-xl font-extrabold">Tata Cara Pendaftaran</h3>
+            <ol className="mt-4 space-y-4">
+              {steps.map((t, i) => (
+                <li key={i} className="flex gap-3 text-lg leading-relaxed text-white/85">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-gold font-display font-extrabold tabular-nums text-ink" aria-hidden>{i + 1}</span>
+                  <span><span className="sr-only">Langkah {i + 1}: </span>{t}</span>
+                </li>
+              ))}
+            </ol>
+          </motion.div>
+          <motion.div {...inView(2)} className="rounded-2xl border border-white/10 bg-navy p-6">
+            <h3 className="font-display text-xl font-extrabold">Ketentuan</h3>
+            <ul className="mt-4 space-y-3">
+              {rules.map((t, i) => (
+                <li key={i} className="flex gap-3 text-lg leading-relaxed text-white/85">
+                  <Check className="mt-1.5 size-5 shrink-0 text-gold" aria-hidden />
+                  {t}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-5 border-t border-white/10 pt-4 text-white/70">{event.date}, {event.venue}.</p>
+          </motion.div>
+        </div>
       </section>
     </>
   );
@@ -380,6 +393,9 @@ function PhoneStep({ mode, go, back }: { mode: "daftar" | "cek"; go: (v: View) =
       <p className="mt-3 leading-relaxed text-white/75">
         {mode === "daftar" ? "Masukkan nomor HP aktif yang akan digunakan untuk pendaftaran." : "Masukkan nomor HP yang digunakan saat mendaftar."}
       </p>
+      <button type="button" onClick={() => void guide(steps, rules)} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl text-gold underline-offset-4 hover:underline">
+        <Info className="size-5" aria-hidden /> Lihat tata cara &amp; ketentuan
+      </button>
       <form onSubmit={submit} noValidate className="mt-6">
         <label htmlFor="phone" className="font-semibold">Nomor Handphone</label>
         <input
@@ -513,6 +529,9 @@ function FormStep(props: {
       back={props.back}
     >
       <p className="mt-3 text-white/75">Mohon isi data dengan benar.</p>
+      <button type="button" onClick={() => void guide(steps, rules)} className="mt-1 inline-flex min-h-11 items-center gap-2 rounded-xl text-gold underline-offset-4 hover:underline">
+        <Info className="size-5" aria-hidden /> Lihat tata cara &amp; ketentuan
+      </button>
       <form onSubmit={review} noValidate className="mt-6 space-y-6">
         <p className="flex items-baseline justify-between gap-3 border-y border-white/10 py-3">
           <span className="text-sm text-white/60">Nomor HP Terdaftar</span>
