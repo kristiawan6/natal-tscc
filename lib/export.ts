@@ -9,7 +9,9 @@ import type { Registration } from "@/lib/rules";
 /** checkins: name -> time the usher ticked it at the door. */
 export type AdminRow = Registration & { ticket: string; checkins: Record<string, string>; createdAt: string; updatedAt: string };
 
-const arrived = (r: AdminRow, name: string) => (r.checkins[name] ? fmtTime(r.checkins[name]) : "");
+/** When `name` was ticked, if it was. Own keys only: a name like "constructor" is not a ticked person. */
+export const tickedAt = (r: AdminRow, name: string) => (Object.hasOwn(r.checkins, name) ? r.checkins[name] : undefined);
+const arrived = (r: AdminRow, name: string) => (tickedAt(r, name) ? fmtTime(tickedAt(r, name)!) : "");
 
 export const fmtTime = (iso: string) =>
   new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });

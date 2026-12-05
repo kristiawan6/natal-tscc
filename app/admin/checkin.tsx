@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, CircleAlert, ScanLine, Search, UserCheck } from "lucide-react";
 import { btn } from "@/components/ui";
-import type { AdminRow } from "@/lib/export";
+import { tickedAt, type AdminRow } from "@/lib/export";
 import { parseTicket, showTicket, type Service } from "@/lib/rules";
 
 const SERVICE_KEY = "natal-usher-service";
 const field = "min-h-12 w-full rounded-xl border border-white/20 bg-night px-3 text-base text-white placeholder:text-white/55 outline-none focus:border-gold";
-const here = (r: AdminRow) => r.names.filter((n) => r.checkins[n]).length;
+const here = (r: AdminRow) => r.names.filter((n) => tickedAt(r, n)).length;
 
 /** Camera view; calls onCode with each QR it reads. qr-scanner loads on demand (and falls back to its worker on iPhone). */
 function Scanner({ onCode, onError }: { onCode: (text: string) => void; onError: (msg: string) => void }) {
@@ -172,7 +172,7 @@ export function CheckIn(props: {
           )}
           <ul className="mt-4 space-y-2">
             {row.names.map((n, i) => {
-              const on = !!row.checkins[n];
+              const on = !!tickedAt(row, n);
               return (
                 <li key={i}>
                   <button
@@ -195,7 +195,7 @@ export function CheckIn(props: {
             })}
           </ul>
           {here(row) < row.names.length && (
-            <button type="button" disabled={busy} onClick={() => void mark(row.names.filter((n) => !row.checkins[n]), true)} className={btn.gold + " mt-4 w-full text-lg"}>
+            <button type="button" disabled={busy} onClick={() => void mark(row.names.filter((n) => !tickedAt(row, n)), true)} className={btn.gold + " mt-4 w-full text-lg"}>
               <UserCheck className="size-5" aria-hidden /> Semua Hadir
             </button>
           )}

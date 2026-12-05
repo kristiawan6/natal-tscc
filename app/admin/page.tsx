@@ -5,7 +5,7 @@ import { Check, FileSpreadsheet, FileText, LogOut, RefreshCw, Search } from "luc
 import { CheckIn } from "./checkin";
 import { btn, Logo } from "@/components/ui";
 import { event } from "@/lib/event";
-import { fmtTime, toExcel, toPdf, type AdminRow as Row } from "@/lib/export";
+import { fmtTime, tickedAt, toExcel, toPdf, type AdminRow as Row } from "@/lib/export";
 import type { Service } from "@/lib/rules";
 
 const KEY = "natal-admin";
@@ -215,7 +215,7 @@ export default function Admin() {
           {filtered.map((r) => (
             <li key={r.phone} className="rounded-2xl border border-white/10 bg-navy p-4">
               <div className="flex items-start justify-between gap-3">
-                <ol className="list-decimal space-y-1 pl-5 font-semibold marker:text-white/50">{r.names.map((n, i) => <li key={i}>{n}<Here at={r.checkins[n]} /></li>)}</ol>
+                <ol className="list-decimal space-y-1 pl-5 font-semibold marker:text-white/50">{r.names.map((n, i) => <li key={i}>{n}<Here at={tickedAt(r, n)} /></li>)}</ol>
                 <span className="shrink-0 font-display text-lg font-extrabold tabular-nums text-gold">{r.service.time}</span>
               </div>
               <p className="mt-2 break-all text-sm text-white/70"><span className="tabular-nums">{r.phone}</span>, {r.email}</p>
@@ -243,7 +243,7 @@ export default function Admin() {
                 {r.names.map((n, j) => (
                   <tr key={j} className="align-top">
                     <td className={`px-4 tabular-nums text-white/55 print:text-black ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{firstNo[i] + j}</td>
-                    <td className={`px-4 font-medium ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{n}<Here at={r.checkins[n]} /></td>
+                    <td className={`px-4 font-medium ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{n}<Here at={tickedAt(r, n)} /></td>
                     {j === 0 && (
                       <>
                         <td rowSpan={r.names.length} className="whitespace-nowrap px-4 py-4">
