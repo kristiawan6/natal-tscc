@@ -20,10 +20,14 @@ export function cleanNames(list: string[]): string[] {
   return list.map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
 }
 
-/** "budi.santoso@gmail.com" -> "bu***@gmail.com". Lookups by phone only show this. */
+/**
+ * "budi.santoso@gmail.com" -> "b***@g***.com". Lookups by phone only show this, and the email is the key to edit or
+ * cancel, so it gives a hint and never the address: one letter each side (none for a 1-2 letter name), TLD kept.
+ */
 export function maskEmail(email: string): string {
   const [user, domain] = email.split("@");
-  return `${user.slice(0, 2)}***@${domain}`;
+  const dot = domain.lastIndexOf(".");
+  return `${user.length > 2 ? user[0] : ""}***@${domain[0]}***${dot > 0 ? domain.slice(dot) : ""}`;
 }
 
 export type Service = { id: number; name: string; time: string; capacity: number; remaining: number };

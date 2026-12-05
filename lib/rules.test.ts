@@ -23,5 +23,7 @@ test("isEmail", () => {
 });
 
 test("maskEmail", () => {
-  expect(maskEmail("budi@email.com")).toBe("bu***@email.com");
+  expect(maskEmail("budi@email.com")).toBe("b***@e***.com");
+  expect(maskEmail("x@contoh.id")).toBe("***@c***.id"); // a short name is never shown whole
+  expect(maskEmail("ab@gmail.co.id")).toBe("***@g***.id");
 });

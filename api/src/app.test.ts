@@ -107,7 +107,7 @@ describe.skipIf(!live)("registration flow", () => {
     expect(after.find((s: { id: number }) => s.id === 1).remaining).toBe(s1.remaining - 2);
 
     res = await post("/lookup", { phone });
-    expect((await json(res)).registration.email).toBe("bu***@email.com");
+    expect((await json(res)).registration.email).toBe("b***@e***.com");
 
     res = await post("/register", { phone, email: "x@y.co", names: ["Xena"], serviceId: 2 });
     expect(res.status).toBe(409);
