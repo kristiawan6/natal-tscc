@@ -6,7 +6,6 @@ import { btn } from "@/components/ui";
 import { tickedAt, type AdminRow } from "@/lib/export";
 import { parseTicket, showTicket, type Service } from "@/lib/rules";
 
-const SERVICE_KEY = "natal-usher-service";
 const field = "min-h-12 w-full rounded-xl border border-white/20 bg-night px-3 text-base text-white placeholder:text-white/55 outline-none focus:border-gold";
 const here = (r: AdminRow) => r.names.filter((n) => tickedAt(r, n)).length;
 
@@ -50,11 +49,6 @@ export function CheckIn(props: {
   setCheckins: (phone: string, checkins: Record<string, string>) => void;
 }) {
   const { rows, services } = props;
-  // Which service is at the door now; remembered per phone, first guess from the clock.
-  const [serviceId, setServiceId] = useState(1);
-  useEffect(() => {
-    setServiceId(Number(localStorage.getItem(SERVICE_KEY)) || (new Date().getHours() < 18 ? 1 : services[services.length - 1]?.id ?? 1));
-  }, [services]);
   const [scanning, setScanning] = useState(false);
   const [phone, setPhone] = useState<string>();
   const [query, setQuery] = useState("");
@@ -113,30 +107,13 @@ export function CheckIn(props: {
     setScanning(true);
   };
 
-  const svc = services.find((s) => s.id === serviceId);
-  const wrongService = row && svc && row.service.id !== svc.id;
-
   return (
     <div className="mx-auto max-w-lg">
-      <label className="block">
-        <span className="text-sm text-white/70">Ibadah yang sedang check-in</span>
-        <select
-          value={serviceId}
-          onChange={(e) => {
-            setServiceId(Number(e.target.value));
-            localStorage.setItem(SERVICE_KEY, e.target.value);
-          }}
-          className={field + " mt-1 font-semibold"}
-        >
-          {services.map((s) => <option key={s.id} value={s.id}>{s.time} WIB · {s.name}</option>)}
-        </select>
-      </label>
-
-      <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10">
         {services.map((s) => {
           const mine = rows.filter((r) => r.service.id === s.id);
           return (
-            <div key={s.id} className={`p-4 ${s.id === serviceId ? "bg-navy-2" : "bg-navy"}`}>
+            <div key={s.id} className="bg-navy p-4">
               <p className="text-sm text-white/70">Hadir {s.time}</p>
               <p className="font-display text-2xl font-extrabold tabular-nums">
                 {mine.reduce((n, r) => n + here(r), 0)}
@@ -165,11 +142,6 @@ export function CheckIn(props: {
               <span className="block font-display text-3xl font-extrabold tabular-nums text-white">{here(row)}/{row.names.length}</span>
             </p>
           </div>
-          {wrongService && (
-            <p role="alert" className="mt-3 rounded-xl bg-red-600 p-3 font-semibold text-white">
-              Terdaftar untuk {row.service.name} ({row.service.time} WIB), bukan ibadah ini.
-            </p>
-          )}
           <ul className="mt-4 space-y-2">
             {row.names.map((n, i) => {
               const on = !!tickedAt(row, n);

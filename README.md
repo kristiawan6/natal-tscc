@@ -65,7 +65,7 @@ Quota is enforced in a transaction that locks the services rows; register, updat
 ## Admin
 
 `/admin` (not indexed): log in with `ADMIN_PASSWORD` (api/.env locally, deploy/.env on the server).
-**Check-in** (ushers, on a phone): pick the service at the door, tap Scan QR (camera; needs HTTPS) or search by name/phone/code, then tick who came in or "Semua Hadir". One QR per registration, shared by its group, so each name is ticked separately; a registration for the other service shows a red warning.
+**Check-in** (ushers, on a phone): tap Scan QR (camera; needs HTTPS) or search by name/phone/code, then tick who came in or "Semua Hadir". One QR per registration, shared by its group, so each name is ticked separately; the result shows the service (time) the ticket is for.
 
 **Daftar & Unduh**: totals per service, search by name/phone/email, filter by time, "Hadir" next to ticked names. Downloads follow the current search/filter: Excel (.xlsx, one row per person, with a Hadir column) and PDF (A4 landscape, names grouped per registration).
 The password lives in the tab only (sessionStorage); closing the tab logs out.
