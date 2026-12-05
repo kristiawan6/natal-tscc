@@ -1,0 +1,194 @@
+import { Hono, type Context } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { logger } from "hono/logger";
+import { secureHeaders } from "hono/secure-headers";
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { SQL } from "bun";
+import { z } from "zod";
+import { isEmail, maskEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "../../lib/rules";
+import { env } from "./env";
+import { clientIp, fail } from "./http";
+import { allow, sql } from "./services";
+
+// Every route takes the phone number in the JSON body, never in the URL, so it stays out of access logs.
+
+const phone = z.string().transform((v, ctx) => {
+  const p = normalizePhone(v);
+  if (!p) ctx.addIssue({ code: "custom", message: "Nomor HP tidak valid. Contoh: 081234567890." });
+  return p ?? z.NEVER;
+});
+const email = z.string().trim().refine(isEmail, "Alamat email tidak valid.").transform((v) => v.toLowerCase());
+const names = z
+  .array(z.string().trim().min(2, "Nama jemaat minimal 2 huruf.").max(80, "Nama jemaat maksimal 80 huruf."))
+  .min(1, "Isi minimal 1 nama jemaat.")
+  .max(MAX_NAMES, `Maksimal ${MAX_NAMES} nama jemaat.`);
+const serviceId = z.number().int().positive();
+
+// The phone number finds a registration; the email it was made with is the key to change or cancel it.
+const lookupBody = z.object({ phone, email: email.optional() }); // with email: checks it (before edit/cancel)
+const registerBody = z.object({ phone, email, names, serviceId });
+const updateBody = z.object({ phone, email, newEmail: email.optional(), names, serviceId });
+const cancelBody = z.object({ phone, email });
+const WRONG_EMAIL = "Email tidak sesuai dengan pendaftaran nomor HP ini.";
+
+type Row = { phone: string; email: string; names: string[]; service_id: number; name: string; time: string };
+
+const toRegistration = (r: Row, fullEmail = false): Registration => ({
+  phone: r.phone,
+  email: fullEmail ? r.email : maskEmail(r.email),
+  names: r.names,
+  service: { id: r.service_id, name: r.name, time: r.time },
+});
+
+async function find(db: SQL, p: string): Promise<Row | undefined> {
+  const [row] = await db`
+    select r.phone, r.email, r.names, s.id as service_id, s.name, s.time
+    from registrations r join services s on s.id = r.service_id
+    where r.phone = ${p}`;
+  return row;
+}
+
+/**
+ * Locks the services, then reports whether `seats` still fit in the service, not counting
+ * `phone`'s own current seats (so an edit can keep or shrink its group). null = no such service.
+ * ponytail: one lock over all (two) services serializes every write; per-service locks if there are ever many.
+ */
+async function fits(tx: SQL, id: number, seats: number, p: string): Promise<boolean | null> {
+  await tx`select id from services order by id for update`;
+  const [s] = await tx`
+    select s.capacity - coalesce((
+      select sum(jsonb_array_length(names)) from registrations where service_id = s.id and phone <> ${p}
+    ), 0)::int as remaining
+    from services s where s.id = ${id}`;
+  return s ? s.remaining >= seats : null;
+}
+
+const FULL = "Kuota ibadah yang dipilih tidak cukup. Silakan pilih jam ibadah lain.";
+
+/** Body parsed with `schema`, or a 400 response with the first validation message. */
+async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.output<T> | Response> {
+  const parsed = schema.safeParse(await c.req.json().catch(() => null));
+  return parsed.success ? parsed.data : fail(c, 400, parsed.error.issues[0]?.message ?? "Data tidak valid.");
+}
+
+// ponytail: per-IP limits are generous because a whole congregation may register from the church Wi-Fi (one IP).
+const limited = async (c: Context, kind: "lookup" | "write") =>
+  !(await allow(`${kind}:${clientIp(c)}`, kind === "lookup" ? 60 : 30, 10 * 60));
+const SLOW_DOWN = "Terlalu banyak percobaan. Coba lagi dalam beberapa menit.";
+
+export const app = new Hono();
+
+if (env.NODE_ENV !== "test") app.use(logger());
+app.use(secureHeaders());
+
+app.get("/health", (c) => c.json({ ok: true }));
+
+app.get("/services", async (c) => {
+  const rows: Service[] = await sql`
+    select s.id, s.name, s.time, s.capacity,
+      greatest(s.capacity - coalesce(sum(jsonb_array_length(r.names)), 0), 0)::int as remaining
+    from services s left join registrations r on r.service_id = s.id
+    group by s.id order by s.id`;
+  c.header("Cache-Control", "no-store");
+  return c.json(rows);
+});
+
+app.post("/lookup", async (c) => {
+  const b = await body(c, lookupBody);
+  if (b instanceof Response) return b;
+  if (await limited(c, "lookup")) return fail(c, 429, SLOW_DOWN);
+  const row = await find(sql, b.phone);
+  if (!row) return fail(c, 404, "Pendaftaran tidak ditemukan.");
+  if (b.email && b.email !== row.email) return fail(c, 403, WRONG_EMAIL);
+  return c.json({ registration: toRegistration(row, !!b.email) });
+});
+
+app.post("/register", async (c) => {
+  const b = await body(c, registerBody);
+  if (b instanceof Response) return b;
+  if (await limited(c, "write")) return fail(c, 429, SLOW_DOWN);
+  const out = await sql.begin(async (tx) => {
+    const ok = await fits(tx, b.serviceId, b.names.length, b.phone);
+    const existing = await find(tx, b.phone);
+    if (existing) return { existing: toRegistration(existing) };
+    if (!ok) return { ok };
+    await tx`insert into registrations (phone, email, names, service_id)
+      values (${b.phone}, ${b.email}, ${b.names}::jsonb, ${b.serviceId})`;
+    return { row: (await find(tx, b.phone))! };
+  });
+  if ("existing" in out) {
+    return fail(c, 409, "Nomor HP ini sudah terdaftar.", { registration: out.existing });
+  }
+  if ("ok" in out) return fail(c, out.ok === null ? 400 : 409, out.ok === null ? "Jam ibadah tidak valid." : FULL);
+  return c.json({ registration: toRegistration(out.row, true) }, 201);
+});
+
+app.post("/update", async (c) => {
+  const b = await body(c, updateBody);
+  if (b instanceof Response) return b;
+  if (await limited(c, "write")) return fail(c, 429, SLOW_DOWN);
+  const out = await sql.begin(async (tx) => {
+    const ok = await fits(tx, b.serviceId, b.names.length, b.phone);
+    const cur = await find(tx, b.phone);
+    if (!cur) return { missing: true as const };
+    if (cur.email !== b.email) return { wrong: true as const };
+    // Same service with no more seats than now is always allowed, even if capacity was lowered below what's taken.
+    const shrinking = cur.service_id === b.serviceId && b.names.length <= cur.names.length;
+    if (ok === null || (!ok && !shrinking)) return { ok };
+    await tx`update registrations set
+        names = ${b.names}::jsonb, service_id = ${b.serviceId},
+        email = coalesce(${b.newEmail ?? null}, email), updated_at = now()
+      where phone = ${b.phone}`;
+    return { row: (await find(tx, b.phone))! };
+  });
+  if ("missing" in out) return fail(c, 404, "Pendaftaran tidak ditemukan.");
+  if ("wrong" in out) return fail(c, 403, WRONG_EMAIL);
+  if ("ok" in out) return fail(c, out.ok === null ? 400 : 409, out.ok === null ? "Jam ibadah tidak valid." : FULL);
+  return c.json({ registration: toRegistration(out.row, true) });
+});
+
+app.post("/cancel", async (c) => {
+  const b = await body(c, cancelBody);
+  if (b instanceof Response) return b;
+  if (await limited(c, "write")) return fail(c, 429, SLOW_DOWN);
+  const out = await sql.begin(async (tx) => {
+    // Same lock as register/update, so a cancel can't land in the middle of an edit of the same number.
+    await tx`select id from services order by id for update`;
+    const cur = await find(tx, b.phone);
+    if (!cur) return 404;
+    if (cur.email !== b.email) return 403;
+    await tx`delete from registrations where phone = ${b.phone}`;
+    return 200;
+  });
+  if (out === 403) return fail(c, 403, WRONG_EMAIL);
+  return out === 200 ? c.json({ ok: true }) : fail(c, 404, "Pendaftaran tidak ditemukan.");
+});
+
+// ─── Admin: read-only list for the committee / ushers.
+const digest = (v: string) => createHash("sha256").update(v).digest();
+const isAdmin = (c: Context) => {
+  const given = (c.req.header("authorization") ?? "").replace(/^Bearer /, "");
+  // Hashing first gives equal lengths, so the comparison is constant-time.
+  return !!env.ADMIN_PASSWORD && timingSafeEqual(digest(given), digest(env.ADMIN_PASSWORD));
+};
+
+app.get("/admin/registrations", async (c) => {
+  if (!env.ADMIN_PASSWORD) return fail(c, 404, "Admin belum diaktifkan (ADMIN_PASSWORD kosong).");
+  if (!(await allow(`admin:${clientIp(c)}`, 120, 15 * 60))) return fail(c, 429, SLOW_DOWN);
+  if (!isAdmin(c)) return fail(c, 401, "Password admin salah.");
+  const rows = await sql`
+    select r.phone, r.email, r.names, s.id as service_id, s.name, s.time, r.created_at, r.updated_at
+    from registrations r join services s on s.id = r.service_id
+    order by s.id, r.created_at`;
+  c.header("Cache-Control", "no-store");
+  return c.json(rows.map((r: Row & { created_at: Date; updated_at: Date }) => ({
+    ...toRegistration(r, true), createdAt: r.created_at, updatedAt: r.updated_at,
+  })));
+});
+
+app.notFound((c) => c.json({ error: "Tidak ditemukan." }, 404));
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return err.getResponse();
+  console.error(err);
+  return c.json({ error: "Terjadi kesalahan di server. Coba lagi sebentar lagi." }, 500);
+});

@@ -1,0 +1,31 @@
+# nataltscc.gbiscc.org, on the same server as scc-cms (gbiscc.org).
+# Uses the same Postgres (database scc, schema natal), Redis and server as scc-cms, all set in deploy/.env;
+# it starts no infra of its own. Joins scc's network so scc's Caddy can reach it.
+# Run from this repo's root:  docker compose -f deploy/docker-compose.yml up -d --build
+name: natal
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  natal-web:
+    build:
+      context: ..
+    restart: unless-stopped
+    logging: *logging
+
+  natal-api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    env_file: .env # deploy/.env: DATABASE_*, REDIS_*, ADMIN_PASSWORD (see deploy/.env.example)
+    environment:
+      TRUSTED_PROXIES: 172.30.0.10 # scc's Caddy (fixed IP in scc's compose)
+
+networks:
+  default:
+    name: scc_default # created by scc's compose (project "scc")
+    external: true

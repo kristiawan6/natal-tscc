@@ -1,0 +1,234 @@
+import { afterAll, describe, expect, test } from "bun:test";
+
+// Validation tests never reach Postgres or Redis. The live tests change quota, rows and rate-limit keys, so they
+// only run on an explicit opt-in against a migrated, disposable database (never the shared server):
+//   NATAL_LIVE_TESTS=1 DATABASE_HOST=127.0.0.1 DATABASE_DB=scc ... bun test
+// Without it every connection points nowhere, even though Bun loads api/.env (which names the real server).
+const live = process.env.NATAL_LIVE_TESTS === "1";
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  ADMIN_PASSWORD: "test-admin-password-123",
+  ...(!live && { DATABASE_HOST: "127.0.0.1", DATABASE_PORT: "1", DATABASE_DB: "test", DATABASE_USER: "test", REDIS_HOST: "127.0.0.1", REDIS_PORT: "1" }),
+});
+
+const { app } = await import("./app");
+const { redis, sql } = await import("./services");
+
+// app.request() has no socket, so every test request counts against the "unknown" IP;
+// reset just those counters so the suite can run back to back without hitting 429.
+const resetLimits = () => redis.del("natal:rl:lookup:unknown", "natal:rl:write:unknown", "natal:rl:admin:unknown");
+if (live) {
+  await redis.connect();
+  await resetLimits();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+const post = (path: string, body: unknown) =>
+  app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const json = async (res: Response | Promise<Response>): Promise<Json> => (await res).json();
+
+describe("validation", () => {
+  test("rejects a bad phone, email, empty or too many names", async () => {
+    const ok = { phone: "081234567890", email: "a@b.co", names: ["Budi"], serviceId: 1 };
+    for (const bad of [
+      { ...ok, phone: "0212345" },
+      { ...ok, email: "nope" },
+      { ...ok, names: [] },
+      { ...ok, names: ["A1", "B2", "C3", "D4", "E5"] },
+      { ...ok, serviceId: "1" },
+    ]) {
+      const res = await post("/register", bad);
+      expect(res.status).toBe(400);
+      expect((await json(res)).error).toBeString();
+    }
+  });
+
+  test("rejects a non-JSON body", async () => {
+    const res = await app.request("/lookup", { method: "POST", body: "phone=0812" });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe.skipIf(!live)("admin and quota race", () => {
+  const phones = ["089999000011", "089999000012", "089999000013"];
+  const cleanup = () => sql`delete from registrations where phone in ${sql(phones)}`;
+  afterAll(async () => {
+    await cleanup();
+  });
+
+  test("admin list needs the password and returns full emails", async () => {
+    await cleanup();
+    await post("/register", { phone: phones[0], email: "admin.check@email.com", names: ["Admin Check"], serviceId: 2 });
+    expect((await app.request("/admin/registrations")).status).toBe(401);
+    expect((await app.request("/admin/registrations", { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+    const res = await app.request("/admin/registrations", { headers: { authorization: "Bearer test-admin-password-123" } });
+    expect(res.status).toBe(200);
+    const row = (await json(res)).find((r: Json) => r.phone === phones[0]);
+    expect(row.email).toBe("admin.check@email.com");
+    expect(row.createdAt).toBeString();
+  });
+
+  test("concurrent registrations never exceed the quota", async () => {
+    await cleanup();
+    const [{ cap, used }] = await sql`
+      select capacity as cap, (select coalesce(sum(jsonb_array_length(names)), 0)::int from registrations where service_id = 1) as used
+      from services where id = 1`;
+    await sql`update services set capacity = ${used + 3} where id = 1`; // room for 3 seats
+    try {
+      const results = await Promise.all(
+        phones.map((phone) => post("/register", { phone, email: "race@email.com", names: ["Satu Orang", "Dua Orang"], serviceId: 1 })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]); // 2 seats each: only one fits
+    } finally {
+      await sql`update services set capacity = ${cap} where id = 1`;
+    }
+  });
+});
+
+describe.skipIf(!live)("registration flow", () => {
+  const phone = "089999000001";
+  const cleanup = () => sql`delete from registrations where phone = ${phone}`;
+  afterAll(async () => {
+    await cleanup();
+  });
+
+  test("register, lookup, duplicate, update, quota, cancel", async () => {
+    await cleanup();
+    const before = await json(app.request("/services"));
+    const s1 = before.find((s: { id: number }) => s.id === 1);
+
+    let res = await post("/register", { phone: "+62 899-9900-0001", email: "Budi@Email.com", names: ["Budi", "Maria"], serviceId: 1 });
+    expect(res.status).toBe(201);
+    expect((await json(res)).registration).toEqual({
+      phone, email: "budi@email.com", names: ["Budi", "Maria"], service: { id: 1, name: "Ibadah Pertama", time: "16.00" },
+    });
+    const after = await json(app.request("/services"));
+    expect(after.find((s: { id: number }) => s.id === 1).remaining).toBe(s1.remaining - 2);
+
+    res = await post("/lookup", { phone });
+    expect((await json(res)).registration.email).toBe("bu***@email.com");
+
+    res = await post("/register", { phone, email: "x@y.co", names: ["Xena"], serviceId: 2 });
+    expect(res.status).toBe(409);
+    expect((await json(res)).registration.names).toEqual(["Budi", "Maria"]);
+
+    // Edit and cancel need the email it was registered with (any case); the phone alone is not enough.
+    const key = "BUDI@email.com";
+    expect((await post("/lookup", { phone, email: "other@email.com" })).status).toBe(403);
+    expect((await json(post("/lookup", { phone, email: key }))).registration.email).toBe("budi@email.com");
+    expect((await post("/update", { phone, names: ["Budi"], serviceId: 2 })).status).toBe(400);
+    expect((await post("/update", { phone, email: "other@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(403);
+    expect((await post("/cancel", { phone })).status).toBe(400);
+    expect((await post("/cancel", { phone, email: "other@email.com" })).status).toBe(403);
+
+    res = await post("/update", { phone, email: key, names: ["Budi"], serviceId: 2 });
+    expect(res.status).toBe(200);
+    const updated = (await json(res)).registration;
+    expect(updated.service.id).toBe(2);
+    expect(updated.email).toBe("budi@email.com"); // email kept
+
+    // Quota: shrink service 1 to what is taken by others, then try to move there.
+    const [{ cap }] = await sql`select capacity as cap from services where id = 1`;
+    await sql`update services set capacity = 0 where id = 1`;
+    try {
+      res = await post("/update", { phone, email: key, names: ["Budi"], serviceId: 1 });
+      expect(res.status).toBe(409);
+    } finally {
+      await sql`update services set capacity = ${cap} where id = 1`;
+    }
+
+    // Capacity lowered below what's taken (service 2 now over quota): staying put with no more seats still saves,
+    // taking an extra seat does not.
+    const [{ cap: cap2 }] = await sql`select capacity as cap from services where id = 2`;
+    await sql`update services set capacity = 0 where id = 2`;
+    try {
+      expect((await post("/update", { phone, email: key, names: ["Budi Santoso"], serviceId: 2 })).status).toBe(200);
+      expect((await post("/update", { phone, email: key, names: ["Budi", "Ani"], serviceId: 2 })).status).toBe(409);
+    } finally {
+      await sql`update services set capacity = ${cap2} where id = 2`;
+    }
+
+    // A new email replaces the key.
+    expect((await post("/update", { phone, email: key, newEmail: "baru@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(200);
+    expect((await post("/cancel", { phone, email: key })).status).toBe(403);
+    expect((await post("/cancel", { phone, email: "baru@email.com" })).status).toBe(200);
+    expect((await post("/lookup", { phone })).status).toBe(404);
+    expect((await post("/cancel", { phone, email: "baru@email.com" })).status).toBe(404);
+  });
+});
+
+describe.skipIf(!live)("races under load", () => {
+  const phones = Array.from({ length: 20 }, (_, i) => `0899990001${String(i).padStart(2, "0")}`);
+  const cleanup = () => sql`delete from registrations where phone in ${sql(phones)}`;
+  const seats = async (id: number) =>
+    (await sql`select coalesce(sum(jsonb_array_length(names)), 0)::int as n from registrations where service_id = ${id}`)[0].n as number;
+  /** Runs `fn` with service `id` set to `room` free seats, then restores its capacity. */
+  async function withRoom(id: number, room: number, fn: () => Promise<void>) {
+    const [{ cap }] = await sql`select capacity as cap from services where id = ${id}`;
+    await sql`update services set capacity = ${(await seats(id)) + room} where id = ${id}`;
+    try {
+      await fn();
+    } finally {
+      await sql`update services set capacity = ${cap} where id = ${id}`;
+    }
+  }
+  const group = (n: number) => ["Andi", "Budi", "Citra", "Dewi"].slice(0, n);
+  afterAll(async () => {
+    await cleanup();
+  });
+
+  test("20 people racing for 10 seats: exactly fills, never overbooks", async () => {
+    await cleanup();
+    await resetLimits();
+    await withRoom(1, 10, async () => {
+      const before = await seats(1);
+      const res = await Promise.all(
+        phones.map((phone, i) => post("/register", { phone, email: "race@email.com", names: group((i % 4) + 1), serviceId: 1 })),
+      );
+      const codes = res.map((r) => r.status);
+      expect(codes.every((c) => c === 201 || c === 409)).toBe(true);
+      const taken = (await seats(1)) - before;
+      expect(taken).toBeLessThanOrEqual(10);
+      expect(taken).toBeGreaterThanOrEqual(7); // a 1-4 seat group only bounces when <4 seats are left
+      const s1 = (await json(app.request("/services"))).find((s: Json) => s.id === 1);
+      expect(s1.remaining).toBe(10 - taken);
+    });
+  });
+
+  test("same phone registered 5 times at once: one wins, the rest see it", async () => {
+    await cleanup();
+    await resetLimits();
+    const res = await Promise.all(
+      Array.from({ length: 5 }, () => post("/register", { phone: phones[0], email: "dup@email.com", names: ["Budi"], serviceId: 2 })),
+    );
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    expect((await sql`select count(*)::int as n from registrations where phone = ${phones[0]}`)[0].n).toBe(1);
+  });
+
+  test("two edits racing for the last 2 seats: one moves, one is told it is full", async () => {
+    await cleanup();
+    await resetLimits();
+    for (const phone of phones.slice(0, 2)) await post("/register", { phone, email: "mv@email.com", names: group(2), serviceId: 2 });
+    await withRoom(1, 2, async () => {
+      const res = await Promise.all(phones.slice(0, 2).map((phone) => post("/update", { phone, email: "mv@email.com", names: group(2), serviceId: 1 })));
+      expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+      const s1 = (await json(app.request("/services"))).find((s: Json) => s.id === 1);
+      expect(s1.remaining).toBe(0);
+    });
+  });
+
+  test("edit and cancel of the same number at once never errors", async () => {
+    await cleanup();
+    for (let round = 0; round < 20; round++) {
+      await resetLimits();
+      await post("/register", { phone: phones[3], email: "ec@email.com", names: ["Budi"], serviceId: 2 });
+      const res = await Promise.all([
+        post("/update", { phone: phones[3], email: "ec@email.com", names: ["Budi", "Citra"], serviceId: 1 }),
+        post("/cancel", { phone: phones[3], email: "ec@email.com" }),
+      ]);
+      for (const r of res) expect([200, 404]).toContain(r.status);
+      await cleanup();
+    }
+  });
+});

@@ -1,0 +1,27 @@
+import { expect, test } from "bun:test";
+import { isEmail, maskEmail, normalizePhone, cleanNames } from "./rules";
+
+test("normalizePhone", () => {
+  expect(normalizePhone("0812-3456 7890")).toBe("081234567890");
+  expect(normalizePhone("+62 812 3456 7890")).toBe("081234567890");
+  expect(normalizePhone("6281234567890")).toBe("081234567890");
+  expect(normalizePhone("81234567890")).toBe("081234567890");
+  expect(normalizePhone("0212345678")).toBeNull(); // landline
+  expect(normalizePhone("0812")).toBeNull();
+  expect(normalizePhone("08123456789012345")).toBeNull();
+  expect(normalizePhone("abc")).toBeNull();
+});
+
+test("cleanNames", () => {
+  expect(cleanNames(["  Budi   Santoso ", "", "  ", " Maria"])).toEqual(["Budi Santoso", "Maria"]);
+  expect(cleanNames([""])).toEqual([]);
+});
+
+test("isEmail", () => {
+  for (const ok of ["budi@email.com", "b.santoso+natal@gbi-scc.co.id", "A@B.CO"]) expect(isEmail(ok)).toBe(true);
+  for (const bad of ["a@b.c", "a@b", "a b@c.com", "@c.com", "a@-b.com", "a@b..com", ""]) expect(isEmail(bad)).toBe(false);
+});
+
+test("maskEmail", () => {
+  expect(maskEmail("budi@email.com")).toBe("bu***@email.com");
+});

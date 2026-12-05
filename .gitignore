@@ -1,0 +1,16 @@
+/node_modules
+node_modules/
+/.next/
+/out/
+/build
+.DS_Store
+*.pem
+npm-debug.log*
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+/.playwright-mcp/
+/.remember/
+/.alugra-verify/
+/docs/art-source/

@@ -1,0 +1,14 @@
+# Add to scc's deploy/Caddyfile, then reload Caddy (see README "Production").
+# /api/* goes to the registration API with the prefix stripped; everything else to the website.
+nataltscc.{$DOMAIN} {
+	encode zstd gzip
+	handle_path /api/* {
+		reverse_proxy natal-api:3001 {
+			# One hop: the visitor IP Caddy resolved from CF-Connecting-IP (used by the API's rate limiter).
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	handle {
+		reverse_proxy natal-web:3000
+	}
+}
