@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate, AnimatePresence, motion, MotionConfig, useInView, useReducedMotion } from "motion/react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Plus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Plus, QrCode, X } from "lucide-react";
 import { GooeyToaster, gooeyToast } from "goey-toast";
 import "goey-toast/styles.css";
+import { Ticket } from "@/components/ticket";
 import { btn, Footer, Header, Scene, Village } from "@/components/ui";
 import type { Art } from "@/lib/art";
 import { event } from "@/lib/event";
 import { askEmail, celebrate, confirm, el, fail } from "@/lib/popup";
-import { isEmail, MAX_NAMES, normalizePhone, cleanNames, type Registration, type Service } from "@/lib/rules";
+import { cleanNames, DUPLICATE, hasDuplicate, isEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "@/lib/rules";
 
 type View =
   | { name: "home" }
@@ -461,6 +462,7 @@ function FormStep(props: {
       names.length === 0 ? "Isi minimal 1 nama jemaat." :
       names.length > MAX_NAMES ? `Maksimal ${MAX_NAMES} nama jemaat (satu nama per baris).` :
       names.some((n) => n.length < 2) ? "Nama jemaat minimal 2 huruf." :
+      hasDuplicate(names) ? DUPLICATE :
       !chosen && services?.every((s) => available(s) < seats) ? "Mohon maaf, kuota semua jam ibadah sudah penuh." :
       !chosen ? "Pilih jadwal ibadah." :
       available(chosen) < names.length ? "Kuota ibadah yang dipilih tidak cukup. Silakan pilih jam ibadah lain." :
@@ -649,11 +651,24 @@ function FormStep(props: {
 
 function Detail({ reg, auth, reload, go, back }: { reg: Registration; auth?: string; reload: () => Promise<void>; go: (v: View) => void; back: () => void }) {
   /** The registration's email: already checked in this visit, or asked for now and checked by the API. */
+  let full: Registration | undefined; // what the check returned: with the full email and the ticket
   const unlock = async () =>
     auth ?? askEmail(async (email) => {
       const { status, data } = await api("/lookup", { phone: reg.phone, email });
+      full = data.registration;
       return status === 200 || (data.error ?? "Terjadi kesalahan. Coba lagi.");
     });
+
+  async function showQr() {
+    const key = await unlock();
+    if (!key) return;
+    if (!full) { // email already checked this visit (e.g. back from edit): fetch the ticket with it
+      const { status, data } = await api("/lookup", { phone: reg.phone, email: key });
+      if (status !== 200 || !data.registration) return void fail("QR Belum Bisa Ditampilkan", data.error ?? "Terjadi kesalahan. Coba lagi.");
+      full = data.registration;
+    }
+    go({ name: "detail", reg: full, auth: key.toLowerCase() });
+  }
 
   async function edit() {
     const key = await unlock();
@@ -686,6 +701,13 @@ function Detail({ reg, auth, reload, go, back }: { reg: Registration; auth?: str
       <p className="mt-2 inline-flex items-center gap-2 font-semibold text-gold">
         <Check className="size-5" aria-hidden /> Pendaftaran aktif
       </p>
+      {reg.ticket ? (
+        <Ticket reg={reg} />
+      ) : (
+        <button type="button" className={btn.gold + " mt-6 w-full"} onClick={showQr}>
+          <QrCode className="size-5" aria-hidden /> Tampilkan QR Tiket
+        </button>
+      )}
       <Summary reg={reg} />
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         <button type="button" className={btn.gold} onClick={edit}>
@@ -695,7 +717,7 @@ function Detail({ reg, auth, reload, go, back }: { reg: Registration; auth?: str
           Cancel Pendaftaran
         </button>
       </div>
-      {!auth && <p className={hint + " mt-3"}>Untuk mengubah atau membatalkan, masukkan email yang dipakai saat mendaftar.</p>}
+      {!auth && <p className={hint + " mt-3"}>Untuk melihat QR tiket, mengubah atau membatalkan, masukkan email yang dipakai saat mendaftar.</p>}
     </Card>
   );
 }
@@ -710,8 +732,9 @@ function Success({ reg, back }: { reg: Registration; back: () => void }) {
         el("p", "mt-4 font-display text-3xl font-extrabold tabular-nums tracking-tight text-gold", `${reg.service.time} WIB`),
         el("p", "text-sm text-white/70", `${event.date}, ${reg.names.length} jemaat`),
         el("p", "text-sm text-white/70", event.venue),
+        el("p", "mt-4 text-sm text-white", "QR tiket ada di halaman berikut. Bagikan kepada setiap jemaat dalam pendaftaran ini."),
       ),
-      "Lihat Bukti Pendaftaran",
+      "Lihat QR Tiket",
     ));
     return () => cancelAnimationFrame(id);
   }, [reg]);
@@ -721,8 +744,9 @@ function Success({ reg, back }: { reg: Registration; back: () => void }) {
         <Check className="mt-0.5 size-5 shrink-0 text-gold" aria-hidden />
         Terima kasih telah mendaftar. Sampai jumpa di Ibadah Natal TSCC & SCC!
       </p>
+      {reg.ticket && <Ticket reg={reg} />}
       <Summary reg={reg} />
-      <p className="mt-4 text-sm text-white/65">Simpan atau screenshot halaman ini. Cek kembali kapan saja lewat &quot;Cek Pendaftaran&quot;.</p>
+      <p className="mt-4 text-sm text-white/65">QR bisa ditampilkan lagi kapan saja lewat &quot;Cek Pendaftaran&quot; dengan email Anda.</p>
       <button type="button" onClick={back} className={btn.gold + " mt-6 w-full"}>Kembali ke Beranda</button>
     </Card>
   );

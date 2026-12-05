@@ -69,6 +69,33 @@ describe.skipIf(!live)("admin and quota race", () => {
     expect(row.createdAt).toBeString();
   });
 
+  test("check-in ticks and unticks names, needs the password, keeps the first time", async () => {
+    await cleanup();
+    await post("/register", { phone: phones[1], email: "door@email.com", names: ["Opa Budi", "Oma Ani", "Cucu"], serviceId: 2 });
+    const auth = { authorization: "Bearer test-admin-password-123", "content-type": "application/json" };
+    const checkin = (b: object, headers: Record<string, string> = auth) =>
+      app.request("/admin/checkin", { method: "POST", headers, body: JSON.stringify(b) });
+    expect((await checkin({ phone: phones[1], names: ["Opa Budi"], present: true }, { "content-type": "application/json" })).status).toBe(401);
+    const first = (await json(checkin({ phone: phones[1], names: ["Opa Budi"], present: true }))).checkins;
+    expect(Object.keys(first)).toEqual(["Opa Budi"]);
+    const all = (await json(checkin({ phone: phones[1], names: ["Opa Budi", "Oma Ani", "Cucu"], present: true }))).checkins;
+    expect(Object.keys(all).sort()).toEqual(["Cucu", "Oma Ani", "Opa Budi"]);
+    expect(all["Opa Budi"]).toBe(first["Opa Budi"]);
+    const undone = (await json(checkin({ phone: phones[1], names: ["Cucu"], present: false }))).checkins;
+    expect(Object.keys(undone).sort()).toEqual(["Oma Ani", "Opa Budi"]);
+    // A name not on this registration is never stored.
+    expect(Object.keys((await json(checkin({ phone: phones[1], names: ["Orang Lain"], present: true }))).checkins).sort()).toEqual(["Oma Ani", "Opa Budi"]);
+    // An edit keeps the ticks of names still listed; a renamed person is no longer ticked.
+    expect((await post("/update", { phone: phones[1], email: "door@email.com", names: ["Opa Budi", "Oma Ani S."], serviceId: 2 })).status).toBe(200);
+    expect(Object.keys((await json(checkin({ phone: phones[1], names: ["Opa Budi"], present: true }))).checkins)).toEqual(["Opa Budi"]);
+    expect((await post("/register", { phone: phones[2], email: "dup@email.com", names: ["Budi", "BUDI"], serviceId: 2 })).status).toBe(400);
+    expect((await checkin({ phone: "089999000099", names: ["X"], present: true })).status).toBe(404);
+    const list = await json(app.request("/admin/registrations", { headers: auth }));
+    const row = list.find((r: Json) => r.phone === phones[1]);
+    expect(row.ticket).toMatch(/^[0-9A-F]{10}$/);
+    expect(Object.keys(row.checkins)).toEqual(["Opa Budi"]);
+  });
+
   test("concurrent registrations never exceed the quota", async () => {
     await cleanup();
     const [{ cap, used }] = await sql`
@@ -100,14 +127,17 @@ describe.skipIf(!live)("registration flow", () => {
 
     let res = await post("/register", { phone: "+62 899-9900-0001", email: "Budi@Email.com", names: ["Budi", "Maria"], serviceId: 1 });
     expect(res.status).toBe(201);
-    expect((await json(res)).registration).toEqual({
-      phone, email: "budi@email.com", names: ["Budi", "Maria"], service: { id: 1, name: "Ibadah Pertama", time: "16.00" },
+    const created = (await json(res)).registration;
+    expect(created).toEqual({
+      phone, email: "budi@email.com", names: ["Budi", "Maria"], service: { id: 1, name: "Ibadah Pertama", time: "16.00" }, ticket: expect.stringMatching(/^[0-9A-F]{10}$/),
     });
     const after = await json(app.request("/services"));
     expect(after.find((s: { id: number }) => s.id === 1).remaining).toBe(s1.remaining - 2);
 
     res = await post("/lookup", { phone });
-    expect((await json(res)).registration.email).toBe("b***@e***.com");
+    const open = (await json(res)).registration;
+    expect(open.email).toBe("b***@e***.com");
+    expect(open.ticket).toBeUndefined(); // the QR only comes with the email
 
     res = await post("/register", { phone, email: "x@y.co", names: ["Xena"], serviceId: 2 });
     expect(res.status).toBe(409);
@@ -116,7 +146,9 @@ describe.skipIf(!live)("registration flow", () => {
     // Edit and cancel need the email it was registered with (any case); the phone alone is not enough.
     const key = "BUDI@email.com";
     expect((await post("/lookup", { phone, email: "other@email.com" })).status).toBe(403);
-    expect((await json(post("/lookup", { phone, email: key }))).registration.email).toBe("budi@email.com");
+    const unlocked = (await json(post("/lookup", { phone, email: key }))).registration;
+    expect(unlocked.email).toBe("budi@email.com");
+    expect(unlocked.ticket).toBe(created.ticket);
     expect((await post("/update", { phone, names: ["Budi"], serviceId: 2 })).status).toBe(400);
     expect((await post("/update", { phone, email: "other@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(403);
     expect((await post("/cancel", { phone })).status).toBe(400);

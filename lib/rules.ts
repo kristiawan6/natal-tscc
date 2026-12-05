@@ -14,11 +14,14 @@ export function normalizePhone(raw: string): string | null {
   return /^08\d{8,11}$/.test(d) ? d : null;
 }
 
-/** One name per line; blank lines dropped, inner spaces collapsed. */
 /** One name per field: tidy spacing, drop fields left empty. */
 export function cleanNames(list: string[]): string[] {
   return list.map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
 }
+
+/** Two of the same name (any case) in one registration: the usher ticks people by name, so each must differ. */
+export const hasDuplicate = (names: string[]) => new Set(names.map((n) => n.toLowerCase())).size < names.length;
+export const DUPLICATE = "Ada nama jemaat yang sama. Bedakan, misalnya dengan nama lengkap.";
 
 /**
  * "budi.santoso@gmail.com" -> "b***@g***.com". Lookups by phone only show this, and the email is the key to edit or
@@ -37,4 +40,14 @@ export type Registration = {
   email: string; // masked unless it was just submitted
   names: string[];
   service: { id: number; name: string; time: string };
+  ticket?: string; // code in the QR; only with the full email (after registering, or once the email was checked)
 };
+
+/** "a1b2c3d4e5", "A1B2C-3D4E5" or a scanned QR -> "A1B2C3D4E5"; null if it isn't a ticket code. */
+export function parseTicket(raw: string): string | null {
+  const t = raw.toUpperCase().replace(/[^0-9A-F]/g, "");
+  return t.length === 10 ? t : null;
+}
+
+/** "A1B2C3D4E5" -> "A1B2C-3D4E5", easier to read out and type. */
+export const showTicket = (t: string) => `${t.slice(0, 5)}-${t.slice(5)}`;

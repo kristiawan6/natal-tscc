@@ -12,6 +12,7 @@ export const btn = {
   danger: `${control} border border-red-400/50 text-red-200 hover:bg-red-500/10`,
   quiet: `${control} bg-white/10 text-white hover:bg-white/15`,
   red: `${control} bg-red-600 text-white hover:bg-red-500`,
+  ink: `${control} bg-ink text-white hover:bg-navy`, // on white (the ticket)
 };
 
 const ease = [0.16, 1, 0.3, 1] as const;

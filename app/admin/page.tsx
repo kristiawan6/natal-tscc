@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileSpreadsheet, FileText, LogOut, RefreshCw, Search } from "lucide-react";
+import { Check, FileSpreadsheet, FileText, LogOut, RefreshCw, Search } from "lucide-react";
+import { CheckIn } from "./checkin";
 import { btn, Logo } from "@/components/ui";
 import { event } from "@/lib/event";
-import { fmtTime, toExcel, toPdf } from "@/lib/export";
-import type { Registration, Service } from "@/lib/rules";
-
-type Row = Registration & { createdAt: string; updatedAt: string };
+import { fmtTime, toExcel, toPdf, type AdminRow as Row } from "@/lib/export";
+import type { Service } from "@/lib/rules";
 
 const KEY = "natal-admin";
 const headerBtn = "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl px-3 text-sm text-white/80 hover:bg-white/10 hover:text-white";
@@ -22,8 +21,9 @@ export default function Admin() {
   const [query, setQuery] = useState("");
   const [serviceId, setServiceId] = useState(0); // 0 = all
   const [exporting, setExporting] = useState<"xlsx" | "pdf">();
+  const [tab, setTab] = useState<"checkin" | "list">("checkin");
 
-  const load = useCallback(async (pw: string) => {
+  const load = useCallback(async (pw: string): Promise<Row[] | undefined> => {
     setBusy(true);
     setError(undefined);
     try {
@@ -44,6 +44,7 @@ export default function Admin() {
       setPassword(pw);
       setRows(data);
       if (svc.ok) setServices(await svc.json());
+      return data;
     } catch {
       setError("Tidak dapat terhubung ke server.");
     } finally {
@@ -135,9 +136,36 @@ export default function Admin() {
       }
     >
       <div className="mx-auto max-w-6xl px-4 pb-16 print:px-0">
+        <div role="tablist" aria-label="Halaman admin" className="mx-auto mt-6 grid max-w-lg grid-cols-2 gap-1 rounded-2xl bg-white/5 p-1 print:hidden">
+          {([["checkin", "Check-in"], ["list", "Daftar & Unduh"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`min-h-12 rounded-xl font-semibold transition-colors ${tab === id ? "bg-gold text-ink" : "text-white/80 hover:bg-white/10"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {error && <p role="alert" className="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-red-200 print:hidden">{error}</p>}
+
+        {tab === "checkin" ? (
+          <div className="mt-6">
+            <CheckIn
+              rows={rows}
+              services={services}
+              password={password}
+              reload={() => load(password)}
+              setCheckins={(phone, checkins) => setRows((rs) => rs && rs.map((r) => (r.phone === phone ? { ...r, checkins } : r)))}
+            />
+          </div>
+        ) : (
+        <>
         <h1 className="mt-8 font-display text-3xl font-extrabold tracking-tight print:text-black">Daftar Pendaftar</h1>
         <p className="mt-1 text-sm text-white/70 print:text-black">{event.title}, {event.date}</p>
-        {error && <p role="alert" className="mt-3 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-red-200 print:hidden">{error}</p>}
 
         <div className="mt-6 grid gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 sm:grid-cols-3 print:hidden">
           <Stat label="Total" value={`${seats(rows)} jemaat`} sub={`${rows.length} pendaftaran`} />
@@ -187,7 +215,7 @@ export default function Admin() {
           {filtered.map((r) => (
             <li key={r.phone} className="rounded-2xl border border-white/10 bg-navy p-4">
               <div className="flex items-start justify-between gap-3">
-                <ol className="list-decimal space-y-1 pl-5 font-semibold marker:text-white/50">{r.names.map((n, i) => <li key={i}>{n}</li>)}</ol>
+                <ol className="list-decimal space-y-1 pl-5 font-semibold marker:text-white/50">{r.names.map((n, i) => <li key={i}>{n}<Here at={r.checkins[n]} /></li>)}</ol>
                 <span className="shrink-0 font-display text-lg font-extrabold tabular-nums text-gold">{r.service.time}</span>
               </div>
               <p className="mt-2 break-all text-sm text-white/70"><span className="tabular-nums">{r.phone}</span>, {r.email}</p>
@@ -215,7 +243,7 @@ export default function Admin() {
                 {r.names.map((n, j) => (
                   <tr key={j} className="align-top">
                     <td className={`px-4 tabular-nums text-white/55 print:text-black ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{firstNo[i] + j}</td>
-                    <td className={`px-4 font-medium ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{n}</td>
+                    <td className={`px-4 font-medium ${j ? "pt-1" : "pt-4"} ${j === r.names.length - 1 ? "pb-4" : "pb-1"}`}>{n}<Here at={r.checkins[n]} /></td>
                     {j === 0 && (
                       <>
                         <td rowSpan={r.names.length} className="whitespace-nowrap px-4 py-4">
@@ -235,6 +263,8 @@ export default function Admin() {
         </div>
         )}
         {!filtered.length && <p className="mt-6 text-white/70">Belum ada data yang cocok.</p>}
+        </>
+        )}
       </div>
     </Shell>
   );
@@ -251,6 +281,16 @@ function Shell({ actions, children }: { actions?: React.ReactNode; children: Rea
       </header>
       <main id="main">{children}</main>
     </div>
+  );
+}
+
+/** "✓ Hadir 19.05" after a name the usher ticked. */
+function Here({ at }: { at?: string }) {
+  if (!at) return null;
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 whitespace-nowrap text-xs font-normal text-gold print:text-black">
+      <Check className="size-3.5" aria-hidden /> Hadir {new Date(at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })}
+    </span>
   );
 }
 

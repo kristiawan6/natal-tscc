@@ -6,7 +6,10 @@ import type { Registration } from "@/lib/rules";
  * The libraries load on click only. Text goes in as string cells, so nothing a visitor typed can run as an Excel formula.
  */
 
-export type AdminRow = Registration & { createdAt: string };
+/** checkins: name -> time the usher ticked it at the door. */
+export type AdminRow = Registration & { ticket: string; checkins: Record<string, string>; createdAt: string; updatedAt: string };
+
+const arrived = (r: AdminRow, name: string) => (r.checkins[name] ? fmtTime(r.checkins[name]) : "");
 
 export const fmtTime = (iso: string) =>
   new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
@@ -15,7 +18,7 @@ const fileName = (ext: string) => `pendaftaran-natal-${new Date().toISOString().
 
 export async function toExcel(rows: AdminRow[]) {
   const { default: writeExcelFile } = await import("write-excel-file/browser");
-  const head = ["No", "Nama Jemaat", "Jam", "Ibadah", "No HP", "Email", "Jumlah dalam Pendaftaran", "Waktu Daftar"];
+  const head = ["No", "Nama Jemaat", "Hadir", "Jam", "Ibadah", "No HP", "Email", "Jumlah dalam Pendaftaran", "Waktu Daftar"];
   let no = 0;
   const data = [
     head.map((value) => ({ value, fontWeight: "bold" as const })),
@@ -23,6 +26,7 @@ export async function toExcel(rows: AdminRow[]) {
       r.names.map((name) => [
         { value: ++no },
         { value: name },
+        { value: arrived(r, name) },
         { value: `${r.service.time} WIB` },
         { value: r.service.name },
         { value: r.phone },
@@ -35,7 +39,7 @@ export async function toExcel(rows: AdminRow[]) {
   await writeExcelFile(data, {
     sheet: "Pendaftar",
     stickyRowsCount: 1,
-    columns: [{ width: 6 }, { width: 32 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 32 }, { width: 12 }, { width: 16 }],
+    columns: [{ width: 6 }, { width: 32 }, { width: 16 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 32 }, { width: 12 }, { width: 16 }],
   }).toFile(fileName("xlsx"));
 }
 
@@ -56,6 +60,7 @@ export async function toPdf(rows: AdminRow[], subtitle: string) {
       return [
         String(++no),
         name,
+        arrived(r, name),
         ...(first
           ? [
               { content: `${r.service.time} WIB`, ...span, styles: { ...span.styles, fontStyle: "bold" as const } },
@@ -70,15 +75,15 @@ export async function toPdf(rows: AdminRow[], subtitle: string) {
 
   autoTable(doc, {
     startY: 78,
-    head: [["No", "Nama Jemaat", "Jam", "No HP", "Email", "Waktu Daftar"]],
+    head: [["No", "Nama Jemaat", "Hadir", "Jam", "No HP", "Email", "Waktu Daftar"]],
     body,
     theme: "plain",
     styles: { fontSize: 10, cellPadding: { top: 5, bottom: 5, left: 6, right: 6 }, lineColor: [190, 196, 208], textColor: 20 },
     headStyles: { fillColor: navy, textColor: 255, fontStyle: "bold" },
-    columnStyles: { 0: { cellWidth: 34, textColor: 110 }, 2: { cellWidth: 60 }, 3: { cellWidth: 100 }, 5: { cellWidth: 90 } },
-    // A registration's first row carries all six cells: draw the group line above it (spanned cells included).
+    columnStyles: { 0: { cellWidth: 34, textColor: 110 }, 2: { cellWidth: 78 }, 3: { cellWidth: 60 }, 4: { cellWidth: 100 }, 6: { cellWidth: 90 } },
+    // A registration's first row carries all seven cells: draw the group line above it (spanned cells included).
     didParseCell: (d) => {
-      if (d.section === "body" && (d.row.raw as unknown[]).length > 2) d.cell.styles.lineWidth = { top: 0.75 };
+      if (d.section === "body" && (d.row.raw as unknown[]).length > 3) d.cell.styles.lineWidth = { top: 0.75 };
     },
     didDrawPage: () => {
       const page = doc.getNumberOfPages();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isEmail, maskEmail, normalizePhone, cleanNames } from "./rules";
+import { cleanNames, hasDuplicate, isEmail, maskEmail, normalizePhone, parseTicket, showTicket } from "./rules";
 
 test("normalizePhone", () => {
   expect(normalizePhone("0812-3456 7890")).toBe("081234567890");
@@ -26,4 +26,17 @@ test("maskEmail", () => {
   expect(maskEmail("budi@email.com")).toBe("b***@e***.com");
   expect(maskEmail("x@contoh.id")).toBe("***@c***.id"); // a short name is never shown whole
   expect(maskEmail("ab@gmail.co.id")).toBe("***@g***.id");
+});
+
+test("hasDuplicate", () => {
+  expect(hasDuplicate(["Budi", "budi"])).toBe(true);
+  expect(hasDuplicate(["Budi", "Budi Santoso"])).toBe(false);
+});
+
+test("ticket codes", () => {
+  expect(parseTicket("a1b2c-3d4e5")).toBe("A1B2C3D4E5");
+  expect(parseTicket(" A1B2C3D4E5\n")).toBe("A1B2C3D4E5");
+  expect(parseTicket("Budi")).toBeNull();
+  expect(parseTicket("081234567890")).toBeNull();
+  expect(showTicket("A1B2C3D4E5")).toBe("A1B2C-3D4E5");
 });

@@ -5,7 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { SQL } from "bun";
 import { z } from "zod";
-import { isEmail, maskEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "../../lib/rules";
+import { DUPLICATE, hasDuplicate, isEmail, maskEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "../../lib/rules";
 import { env } from "./env";
 import { clientIp, fail } from "./http";
 import { allow, refund, sql } from "./services";
@@ -21,7 +21,8 @@ const email = z.string().trim().refine(isEmail, "Alamat email tidak valid.").tra
 const names = z
   .array(z.string().trim().min(2, "Nama jemaat minimal 2 huruf.").max(80, "Nama jemaat maksimal 80 huruf."))
   .min(1, "Isi minimal 1 nama jemaat.")
-  .max(MAX_NAMES, `Maksimal ${MAX_NAMES} nama jemaat.`);
+  .max(MAX_NAMES, `Maksimal ${MAX_NAMES} nama jemaat.`)
+  .refine((n) => !hasDuplicate(n), DUPLICATE);
 const serviceId = z.number().int().positive();
 
 // The phone number finds a registration; the email it was made with is the key to change or cancel it.
@@ -38,18 +39,20 @@ const LOCKED = "Terlalu banyak email salah untuk nomor HP ini. Coba lagi dalam 1
 const guess = (p: string) => allow(`miss:${p}`, 10, 60 * 60);
 const right = (p: string) => refund(`miss:${p}`);
 
-type Row = { phone: string; email: string; names: string[]; service_id: number; name: string; time: string };
+type Row = { phone: string; email: string; names: string[]; service_id: number; name: string; time: string; ticket: string };
 
-const toRegistration = (r: Row, fullEmail = false): Registration => ({
+/** `full` (the email was just given or checked): the real email and the ticket behind the QR; otherwise neither. */
+const toRegistration = (r: Row, full = false): Registration => ({
   phone: r.phone,
-  email: fullEmail ? r.email : maskEmail(r.email),
+  email: full ? r.email : maskEmail(r.email),
   names: r.names,
   service: { id: r.service_id, name: r.name, time: r.time },
+  ...(full && { ticket: r.ticket }),
 });
 
 async function find(db: SQL, p: string): Promise<Row | undefined> {
   const [row] = await db`
-    select r.phone, r.email, r.names, s.id as service_id, s.name, s.time
+    select r.phone, r.email, r.names, r.ticket, s.id as service_id, s.name, s.time
     from registrations r join services s on s.id = r.service_id
     where r.phone = ${p}`;
   return row;
@@ -149,7 +152,9 @@ app.post("/update", async (c) => {
     if (ok === null || (!ok && !shrinking)) return { ok };
     await tx`update registrations set
         names = ${b.names}::jsonb, service_id = ${b.serviceId},
-        email = coalesce(${b.newEmail ?? null}, email), updated_at = now()
+        email = coalesce(${b.newEmail ?? null}, email), updated_at = now(),
+        -- check-ins of names still on the list stay; a renamed or removed person is no longer ticked
+        checkins = (select coalesce(jsonb_object_agg(k, v), '{}') from jsonb_each(checkins) e(k, v) where ${b.names}::jsonb ? k)
       where phone = ${b.phone}`;
     return { row: (await find(tx, b.phone))! };
   });
@@ -179,26 +184,57 @@ app.post("/cancel", async (c) => {
   return out === 200 ? c.json({ ok: true }) : fail(c, 404, "Pendaftaran tidak ditemukan.");
 });
 
-// ─── Admin: read-only list for the committee / ushers.
+// ─── Admin: list for the committee, check-in at the door for ushers (same password).
 const digest = (v: string) => createHash("sha256").update(v).digest();
 const isAdmin = (c: Context) => {
   const given = (c.req.header("authorization") ?? "").replace(/^Bearer /, "");
   // Hashing first gives equal lengths, so the comparison is constant-time.
   return !!env.ADMIN_PASSWORD && timingSafeEqual(digest(given), digest(env.ADMIN_PASSWORD));
 };
+/**
+ * null when the request carries the admin password, else the error response. Only wrong passwords count against the
+ * IP (each request takes a slot, a right one gives it back): ushers share the venue's IP and scan all evening.
+ * ponytail: after 30 wrong ones even the right password waits (else a lockout tells a guesser nothing), so someone
+ * on the ushers' network could block them for 15 min on purpose; ushers on mobile data have their own IPs.
+ */
+async function denied(c: Context): Promise<Response | null> {
+  if (!env.ADMIN_PASSWORD) return fail(c, 404, "Admin belum diaktifkan (ADMIN_PASSWORD kosong).");
+  const key = `admin:${clientIp(c)}`;
+  if (!(await allow(key, 30, 15 * 60))) return fail(c, 429, SLOW_DOWN);
+  if (!isAdmin(c)) return fail(c, 401, "Password admin salah.");
+  await refund(key);
+  return null;
+}
 
 app.get("/admin/registrations", async (c) => {
-  if (!env.ADMIN_PASSWORD) return fail(c, 404, "Admin belum diaktifkan (ADMIN_PASSWORD kosong).");
-  if (!(await allow(`admin:${clientIp(c)}`, 120, 15 * 60))) return fail(c, 429, SLOW_DOWN);
-  if (!isAdmin(c)) return fail(c, 401, "Password admin salah.");
+  const no = await denied(c);
+  if (no) return no;
   const rows = await sql`
-    select r.phone, r.email, r.names, s.id as service_id, s.name, s.time, r.created_at, r.updated_at
+    select r.phone, r.email, r.names, r.ticket, r.checkins, s.id as service_id, s.name, s.time, r.created_at, r.updated_at
     from registrations r join services s on s.id = r.service_id
     order by s.id, r.created_at`;
   c.header("Cache-Control", "no-store");
-  return c.json(rows.map((r: Row & { created_at: Date; updated_at: Date }) => ({
-    ...toRegistration(r, true), createdAt: r.created_at, updatedAt: r.updated_at,
+  return c.json(rows.map((r: Row & { checkins: Record<string, string>; created_at: Date; updated_at: Date }) => ({
+    ...toRegistration(r, true), checkins: r.checkins, createdAt: r.created_at, updatedAt: r.updated_at,
   })));
+});
+
+// Ticks (present) or unticks names of one registration. Atomic per statement, so ushers at two doors can't lose a tick.
+const checkinBody = z.object({ phone, names: z.array(z.string().min(1).max(80)).min(1).max(MAX_NAMES), present: z.boolean() });
+app.post("/admin/checkin", async (c) => {
+  const no = await denied(c);
+  if (no) return no;
+  const b = await body(c, checkinBody);
+  if (b instanceof Response) return b;
+  const now = Object.fromEntries(b.names.map((n) => [n, new Date().toISOString()]));
+  const [row] = b.present
+    ? await sql`update registrations set checkins = (
+          select coalesce(jsonb_object_agg(k, v), '{}') from jsonb_each(${now}::jsonb) e(k, v) where names ? k -- only this registration's names
+        ) || checkins where phone = ${b.phone} returning checkins` // first tick's time kept
+    : await sql`update registrations set checkins = checkins - array(select jsonb_array_elements_text(${b.names}::jsonb))
+        where phone = ${b.phone} returning checkins`;
+  if (!row) return fail(c, 404, "Pendaftaran tidak ditemukan.");
+  return c.json({ checkins: row.checkins });
 });
 
 app.notFound((c) => c.json({ error: "Tidak ditemukan." }, 404));
