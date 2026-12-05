@@ -21,7 +21,7 @@ const schema = z.object({
   REDIS_DB: z.coerce.number().int().min(0).default(1),
 
   // ─── Admin (/admin page: list of registrations). Empty = admin disabled.
-  ADMIN_PASSWORD: z.string().default("").refine((v) => v === "" || v.length >= 16, "ADMIN_PASSWORD must be at least 16 characters"),
+  ADMIN_PASSWORD: z.string().default("").refine((v) => v === "" || v.length >= 8, "ADMIN_PASSWORD must be at least 8 characters"),
 });
 
 const parsed = schema.safeParse(process.env);
