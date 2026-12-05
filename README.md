@@ -39,7 +39,7 @@ bun run build
 | Hero / village art, WhatsApp preview | generate with `docs/design-prompts.md`, put the files where it says, rebuild |
 | Service names, times, quota (default 700 each) | `api/migrations/0001_init.sql` before first deploy; afterwards SQL: `update natal.services set capacity = 650 where id = 1;` |
 
-Each name counts as one seat. One registration per phone number (1–4 names, one email). Anyone with the number can see the registration; changing or cancelling it needs its email too.
+Each name counts as one seat. One registration per phone number (1–4 names, one email). Anyone with the number can see the registration; changing or cancelling it needs its email too. Wrong emails are capped at 10 per phone per hour (any IP), then that number is locked for the hour.
 
 ## API
 

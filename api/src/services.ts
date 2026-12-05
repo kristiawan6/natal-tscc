@@ -11,6 +11,15 @@ export const sql = new SQL({ ...dbConfig, prepare: false, max: 10 });
 export const redis = new RedisClient(redisUrl, { connectionTimeout: 2000, enableOfflineQueue: false });
 void redis.connect().catch(() => {});
 
+/** Current count of a rate-limit key, without adding to it (0 when Redis is down: fails open like allow()). */
+export async function used(key: string): Promise<number> {
+  try {
+    return Number(await redis.get(`natal:rl:${key}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Fixed-window rate limit. Returns true when the request may proceed.
  * ponytail: fails open if Redis is down, so registration keeps working; switch to

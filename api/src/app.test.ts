@@ -16,7 +16,7 @@ const { redis, sql } = await import("./services");
 
 // app.request() has no socket, so every test request counts against the "unknown" IP;
 // reset just those counters so the suite can run back to back without hitting 429.
-const resetLimits = () => redis.del("natal:rl:lookup:unknown", "natal:rl:write:unknown", "natal:rl:admin:unknown");
+const resetLimits = () => redis.del("natal:rl:lookup:unknown", "natal:rl:write:unknown", "natal:rl:admin:unknown", "natal:rl:miss:089999000001");
 if (live) {
   await redis.connect();
   await resetLimits();
@@ -121,6 +121,12 @@ describe.skipIf(!live)("registration flow", () => {
     expect((await post("/update", { phone, email: "other@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(403);
     expect((await post("/cancel", { phone })).status).toBe(400);
     expect((await post("/cancel", { phone, email: "other@email.com" })).status).toBe(403);
+    // Guessing is capped per phone (any IP): after 10 wrong emails even the right one waits an hour.
+    for (let i = 0; i < 6; i++) expect((await post("/lookup", { phone, email: `guess${i}@email.com` })).status).toBe(403);
+    expect((await post("/lookup", { phone, email: "guess@email.com" })).status).toBe(403); // 10th miss
+    expect((await post("/lookup", { phone, email: key })).status).toBe(429);
+    expect((await post("/cancel", { phone, email: key })).status).toBe(429);
+    await redis.del(`natal:rl:miss:${phone}`);
 
     res = await post("/update", { phone, email: key, names: ["Budi"], serviceId: 2 });
     expect(res.status).toBe(200);
