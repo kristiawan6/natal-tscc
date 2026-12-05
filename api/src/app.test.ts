@@ -121,9 +121,12 @@ describe.skipIf(!live)("registration flow", () => {
     expect((await post("/update", { phone, email: "other@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(403);
     expect((await post("/cancel", { phone })).status).toBe(400);
     expect((await post("/cancel", { phone, email: "other@email.com" })).status).toBe(403);
-    // Guessing is capped per phone (any IP): after 10 wrong emails even the right one waits an hour.
-    for (let i = 0; i < 6; i++) expect((await post("/lookup", { phone, email: `guess${i}@email.com` })).status).toBe(403);
-    expect((await post("/lookup", { phone, email: "guess@email.com" })).status).toBe(403); // 10th miss
+    // Guessing is capped per phone (any IP): only wrong emails count, also when fired in parallel; after 10 even the
+    // right one waits an hour.
+    expect((await post("/lookup", { phone, email: key })).status).toBe(200); // a right one is given back
+    const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => post("/lookup", { phone, email: `guess${i}@email.com` })));
+    expect(burst.filter((r) => r.status === 403).length).toBe(7); // 3 misses above + 7 = 10
+    expect(burst.filter((r) => r.status === 429).length).toBe(5);
     expect((await post("/lookup", { phone, email: key })).status).toBe(429);
     expect((await post("/cancel", { phone, email: key })).status).toBe(429);
     await redis.del(`natal:rl:miss:${phone}`);

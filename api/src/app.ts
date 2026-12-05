@@ -8,7 +8,7 @@ import { z } from "zod";
 import { isEmail, maskEmail, MAX_NAMES, normalizePhone, type Registration, type Service } from "../../lib/rules";
 import { env } from "./env";
 import { clientIp, fail } from "./http";
-import { allow, sql, used } from "./services";
+import { allow, refund, sql } from "./services";
 
 // Every route takes the phone number in the JSON body, never in the URL, so it stays out of access logs.
 
@@ -31,10 +31,12 @@ const updateBody = z.object({ phone, email, newEmail: email.optional(), names, s
 const cancelBody = z.object({ phone, email });
 const WRONG_EMAIL = "Email tidak sesuai dengan pendaftaran nomor HP ini.";
 // The email is the key and names plus a hint are public, so guesses are capped per phone, whatever the IP.
-const MISSES = 10;
+// Each check takes a slot atomically before comparing (parallel guesses can't slip past the count) and a right
+// email gives it back, so only wrong ones add up. ponytail: a stranger can lock a number's edits for the hour on
+// purpose (viewing still works); per-IP keys would reopen guessing from many IPs.
 const LOCKED = "Terlalu banyak email salah untuk nomor HP ini. Coba lagi dalam 1 jam.";
-const locked = async (p: string) => (await used(`miss:${p}`)) >= MISSES;
-const miss = (p: string) => allow(`miss:${p}`, MISSES, 60 * 60);
+const guess = (p: string) => allow(`miss:${p}`, 10, 60 * 60);
+const right = (p: string) => refund(`miss:${p}`);
 
 type Row = { phone: string; email: string; names: string[]; service_id: number; name: string; time: string };
 
@@ -104,8 +106,11 @@ app.post("/lookup", async (c) => {
   if (await limited(c, "lookup")) return fail(c, 429, SLOW_DOWN);
   const row = await find(sql, b.phone);
   if (!row) return fail(c, 404, "Pendaftaran tidak ditemukan.");
-  if (b.email && (await locked(b.phone))) return fail(c, 429, LOCKED);
-  if (b.email && b.email !== row.email) return (await miss(b.phone), fail(c, 403, WRONG_EMAIL));
+  if (b.email) {
+    if (!(await guess(b.phone))) return fail(c, 429, LOCKED);
+    if (b.email !== row.email) return fail(c, 403, WRONG_EMAIL);
+    await right(b.phone);
+  }
   return c.json({ registration: toRegistration(row, !!b.email) });
 });
 
@@ -133,7 +138,7 @@ app.post("/update", async (c) => {
   const b = await body(c, updateBody);
   if (b instanceof Response) return b;
   if (await limited(c, "write")) return fail(c, 429, SLOW_DOWN);
-  if (await locked(b.phone)) return fail(c, 429, LOCKED);
+  if (!(await guess(b.phone))) return fail(c, 429, LOCKED);
   const out = await sql.begin(async (tx) => {
     const ok = await fits(tx, b.serviceId, b.names.length, b.phone);
     const cur = await find(tx, b.phone);
@@ -148,8 +153,9 @@ app.post("/update", async (c) => {
       where phone = ${b.phone}`;
     return { row: (await find(tx, b.phone))! };
   });
+  if ("wrong" in out) return fail(c, 403, WRONG_EMAIL);
+  await right(b.phone);
   if ("missing" in out) return fail(c, 404, "Pendaftaran tidak ditemukan.");
-  if ("wrong" in out) return (await miss(b.phone), fail(c, 403, WRONG_EMAIL));
   if ("ok" in out) return fail(c, out.ok === null ? 400 : 409, out.ok === null ? "Jam ibadah tidak valid." : FULL);
   return c.json({ registration: toRegistration(out.row, true) });
 });
@@ -158,7 +164,7 @@ app.post("/cancel", async (c) => {
   const b = await body(c, cancelBody);
   if (b instanceof Response) return b;
   if (await limited(c, "write")) return fail(c, 429, SLOW_DOWN);
-  if (await locked(b.phone)) return fail(c, 429, LOCKED);
+  if (!(await guess(b.phone))) return fail(c, 429, LOCKED);
   const out = await sql.begin(async (tx) => {
     // Same lock as register/update, so a cancel can't land in the middle of an edit of the same number.
     await tx`select id from services order by id for update`;
@@ -168,7 +174,8 @@ app.post("/cancel", async (c) => {
     await tx`delete from registrations where phone = ${b.phone}`;
     return 200;
   });
-  if (out === 403) return (await miss(b.phone), fail(c, 403, WRONG_EMAIL));
+  if (out === 403) return fail(c, 403, WRONG_EMAIL);
+  await right(b.phone);
   return out === 200 ? c.json({ ok: true }) : fail(c, 404, "Pendaftaran tidak ditemukan.");
 });
 

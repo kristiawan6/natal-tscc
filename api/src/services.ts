@@ -11,12 +11,12 @@ export const sql = new SQL({ ...dbConfig, prepare: false, max: 10 });
 export const redis = new RedisClient(redisUrl, { connectionTimeout: 2000, enableOfflineQueue: false });
 void redis.connect().catch(() => {});
 
-/** Current count of a rate-limit key, without adding to it (0 when Redis is down: fails open like allow()). */
-export async function used(key: string): Promise<number> {
+/** Gives back one attempt taken by allow() (e.g. the guess was right). Never leaves a negative, TTL-less key. */
+export async function refund(key: string) {
   try {
-    return Number(await redis.get(`natal:rl:${key}`)) || 0;
+    if ((await redis.decr(`natal:rl:${key}`)) < 0) await redis.del(`natal:rl:${key}`);
   } catch {
-    return 0;
+    // Redis down: allow() failed open too, nothing to give back.
   }
 }
 
