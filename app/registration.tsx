@@ -188,7 +188,7 @@ function Home({ art, services, error, go }: { art: Art; services: Service[] | nu
         </motion.h1>
         <motion.p variants={rise} className="mt-6 max-w-md text-lg leading-relaxed text-white/80">
           Rayakan kasih dan sukacita Natal bersama keluarga besar TSCC dan SCC.
-          <span className="mt-1 block font-semibold text-white">{event.date}</span>
+          <span className="mt-1 block font-semibold text-white">{event.date}, {event.venue}</span>
         </motion.p>
         <motion.div variants={rise} className="mt-8 grid gap-3 sm:flex">
           <button type="button" onClick={() => go({ name: "phone", mode: "daftar" })} className={btn.gold + " sm:px-7"}>
@@ -204,7 +204,7 @@ function Home({ art, services, error, go }: { art: Art; services: Service[] | nu
       <section aria-labelledby="jadwal" className="relative mx-auto -mt-6 grid max-w-5xl gap-6 sm:-mt-10 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12">
         <motion.div {...inView()}>
           <h2 id="jadwal" className="font-display text-3xl font-extrabold tracking-tight">Jadwal Ibadah Natal</h2>
-          <p className="mt-2 max-w-xs text-white/70">{event.date}. Silakan pilih jadwal ibadah yang tersedia.</p>
+          <p className="mt-2 max-w-xs text-white/70">{event.date} di {event.venue}. Silakan pilih jadwal ibadah yang tersedia.</p>
         </motion.div>
         <ul className="divide-y divide-white/10 border-y border-white/10">
           {services?.map((s, i) => (
@@ -332,6 +332,7 @@ function Summary({ reg }: { reg: Registration }) {
       <Row label="Jadwal Ibadah">
         <span className="font-display text-3xl font-extrabold tabular-nums tracking-tight text-gold">{reg.service.time} WIB</span>
         <span className="mt-1 block text-sm text-white/70">{reg.service.name}, {event.date}</span>
+        <span className="block text-sm text-white/70">{event.venue}</span>
       </Row>
       <Row label={`Daftar Jemaat (${reg.names.length})`}>
         <ol className="list-decimal pl-5 marker:text-white/50">
@@ -708,6 +709,7 @@ function Success({ reg, back }: { reg: Registration; back: () => void }) {
         el("p", "", "Sampai jumpa di Ibadah Natal!"),
         el("p", "mt-4 font-display text-3xl font-extrabold tabular-nums tracking-tight text-gold", `${reg.service.time} WIB`),
         el("p", "text-sm text-white/70", `${event.date}, ${reg.names.length} jemaat`),
+        el("p", "text-sm text-white/70", event.venue),
       ),
       "Lihat Bukti Pendaftaran",
     ));

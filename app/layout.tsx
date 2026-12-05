@@ -10,7 +10,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 export const metadata: Metadata = {
   metadataBase: new URL(event.url),
   title: `Pendaftaran ${event.title} | ${church.name}`,
-  description: `Daftar ${event.title}, ${event.date}. Pilih jam ibadah, lihat sisa kuota, dan cek pendaftaran Anda.`,
+  description: `Daftar ${event.title}, ${event.date} di ${event.venue}. Pilih jam ibadah, lihat sisa kuota, dan cek pendaftaran Anda.`,
   openGraph: { type: "website", locale: "id_ID", siteName: church.name },
 };
 

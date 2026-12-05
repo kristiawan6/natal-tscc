@@ -3,6 +3,7 @@
 export const event = {
   title: "Ibadah Natal Rayon 1i",
   date: "Kamis, 24 Desember 2026",
+  venue: "Tamini Square Mall, Lt. 2",
   url: "https://nataltscc.gbiscc.org",
 };
 
