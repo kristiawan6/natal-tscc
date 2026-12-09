@@ -37,10 +37,10 @@ export type Service = { id: number; name: string; time: string; capacity: number
 
 export type Registration = {
   phone: string;
-  email: string; // masked unless it was just submitted
+  email?: string; // none if registered without; masked unless it was just submitted or checked
   names: string[];
   service: { id: number; name: string; time: string };
-  ticket?: string; // code in the QR; only with the full email (after registering, or once the email was checked)
+  ticket: string; // code in the QR
 };
 
 /** "a1b2c3d4e5", "A1B2C-3D4E5" or a scanned QR -> "A1B2C3D4E5"; null if it isn't a ticket code. */

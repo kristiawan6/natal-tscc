@@ -63,7 +63,7 @@ export default function Admin() {
     return (rows ?? []).filter(
       (r) =>
         (!serviceId || r.service.id === serviceId) &&
-        (!q || r.names.some((n) => n.toLowerCase().includes(q)) || r.email.includes(q) || (digits.length >= 3 && r.phone.includes(digits))),
+        (!q || r.names.some((n) => n.toLowerCase().includes(q)) || r.email?.includes(q) || (digits.length >= 3 && r.phone.includes(digits))),
     );
   }, [rows, query, serviceId]);
 
@@ -218,7 +218,7 @@ export default function Admin() {
                 <ol className="list-decimal space-y-1 pl-5 font-semibold marker:text-white/50">{r.names.map((n, i) => <li key={i}>{n}<Here at={tickedAt(r, n)} /></li>)}</ol>
                 <span className="shrink-0 font-display text-lg font-extrabold tabular-nums text-gold">{r.service.time}</span>
               </div>
-              <p className="mt-2 break-all text-sm text-white/70"><span className="tabular-nums">{r.phone}</span>, {r.email}</p>
+              <p className="mt-2 break-all text-sm text-white/70"><span className="tabular-nums">{r.phone}</span>{r.email && `, ${r.email}`}</p>
               <p className="mt-0.5 text-sm text-white/55">Daftar {fmtTime(r.createdAt)}</p>
             </li>
           ))}

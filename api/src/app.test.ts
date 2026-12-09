@@ -137,7 +137,7 @@ describe.skipIf(!live)("registration flow", () => {
     res = await post("/lookup", { phone });
     const open = (await json(res)).registration;
     expect(open.email).toBe("b***@e***.com");
-    expect(open.ticket).toBeUndefined(); // the QR only comes with the email
+    expect(open.ticket).toBe(created.ticket); // the QR comes with the phone alone
 
     res = await post("/register", { phone, email: "x@y.co", names: ["Xena"], serviceId: 2 });
     expect(res.status).toBe(409);
@@ -149,16 +149,16 @@ describe.skipIf(!live)("registration flow", () => {
     const unlocked = (await json(post("/lookup", { phone, email: key }))).registration;
     expect(unlocked.email).toBe("budi@email.com");
     expect(unlocked.ticket).toBe(created.ticket);
-    expect((await post("/update", { phone, names: ["Budi"], serviceId: 2 })).status).toBe(400);
+    expect((await post("/update", { phone, names: ["Budi"], serviceId: 2 })).status).toBe(403);
     expect((await post("/update", { phone, email: "other@email.com", names: ["Budi"], serviceId: 2 })).status).toBe(403);
-    expect((await post("/cancel", { phone })).status).toBe(400);
+    expect((await post("/cancel", { phone })).status).toBe(403);
     expect((await post("/cancel", { phone, email: "other@email.com" })).status).toBe(403);
     // Guessing is capped per phone (any IP): only wrong emails count, also when fired in parallel; after 10 even the
     // right one waits an hour.
     expect((await post("/lookup", { phone, email: key })).status).toBe(200); // a right one is given back
     const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => post("/lookup", { phone, email: `guess${i}@email.com` })));
-    expect(burst.filter((r) => r.status === 403).length).toBe(7); // 3 misses above + 7 = 10
-    expect(burst.filter((r) => r.status === 429).length).toBe(5);
+    expect(burst.filter((r) => r.status === 403).length).toBe(5); // 5 misses above + 5 = 10
+    expect(burst.filter((r) => r.status === 429).length).toBe(7);
     expect((await post("/lookup", { phone, email: key })).status).toBe(429);
     expect((await post("/cancel", { phone, email: key })).status).toBe(429);
     await redis.del(`natal:rl:miss:${phone}`);
@@ -196,6 +196,28 @@ describe.skipIf(!live)("registration flow", () => {
     expect((await post("/cancel", { phone, email: "baru@email.com" })).status).toBe(200);
     expect((await post("/lookup", { phone })).status).toBe(404);
     expect((await post("/cancel", { phone, email: "baru@email.com" })).status).toBe(404);
+  });
+
+  test("without an email: the phone alone shows the QR, edits and cancels", async () => {
+    const p2 = "089999000002";
+    await sql`delete from registrations where phone = ${p2}`;
+    try {
+      let res = await post("/register", { phone: p2, names: ["Opa Budi"], serviceId: 1 });
+      expect(res.status).toBe(201);
+      const created = (await json(res)).registration;
+      expect(created.email).toBeUndefined();
+      expect((await json(post("/lookup", { phone: p2 }))).registration).toEqual(created);
+      res = await post("/update", { phone: p2, names: ["Opa Budi", "Oma Ani"], serviceId: 2 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).registration.names).toEqual(["Opa Budi", "Oma Ani"]);
+      // Adding an email later makes it the key.
+      expect((await post("/update", { phone: p2, newEmail: "opa@email.com", names: ["Opa Budi"], serviceId: 2 })).status).toBe(200);
+      expect((await post("/cancel", { phone: p2 })).status).toBe(403);
+      expect((await post("/cancel", { phone: p2, email: "opa@email.com" })).status).toBe(200);
+    } finally {
+      await sql`delete from registrations where phone = ${p2}`;
+      await redis.del(`natal:rl:miss:${p2}`);
+    }
   });
 });
 

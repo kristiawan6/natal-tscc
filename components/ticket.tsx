@@ -55,7 +55,7 @@ async function ticketPng(reg: Registration, ticket: string): Promise<Blob> {
  * and the usher ticks each name as they come in. White panel so any phone screen scans well.
  */
 export function Ticket({ reg }: { reg: Registration }) {
-  const ticket = reg.ticket ?? "";
+  const { ticket } = reg;
   const [src, setSrc] = useState<string>();
   const [file, setFile] = useState<File>();
   useEffect(() => {

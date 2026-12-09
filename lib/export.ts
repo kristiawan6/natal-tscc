@@ -32,7 +32,7 @@ export async function toExcel(rows: AdminRow[]) {
         { value: `${r.service.time} WIB` },
         { value: r.service.name },
         { value: r.phone },
-        { value: r.email },
+        { value: r.email ?? "" },
         { value: r.names.length },
         { value: fmtTime(r.createdAt) },
       ]),
@@ -67,7 +67,7 @@ export async function toPdf(rows: AdminRow[], subtitle: string) {
           ? [
               { content: `${r.service.time} WIB`, ...span, styles: { ...span.styles, fontStyle: "bold" as const } },
               { content: r.phone, ...span },
-              { content: r.email, ...span },
+              { content: r.email ?? "", ...span },
               { content: fmtTime(r.createdAt), ...span },
             ]
           : []),

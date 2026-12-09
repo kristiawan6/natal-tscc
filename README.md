@@ -40,7 +40,7 @@ bun run build
 | Hero / village art, WhatsApp preview | generate with `docs/design-prompts.md`, put the files where it says, rebuild |
 | Service names, times, quota (default 700 each) | `api/migrations/0001_init.sql` before first deploy; afterwards SQL: `update natal.services set capacity = 650 where id = 1;` |
 
-Each name counts as one seat. One registration per phone number (1–4 names, one email). Anyone with the number can see the registration; changing or cancelling it needs its email too. Wrong emails are capped at 10 per phone per hour (any IP), then that number is locked for the hour.
+Each name counts as one seat. One registration per phone number (1–4 names, email optional). Anyone with the number can see the registration and its QR; if it was made with an email, changing or cancelling it needs that email too, otherwise the phone alone is enough. Wrong emails are capped at 10 per phone per hour (any IP), then that number is locked for the hour.
 
 ## API
 
@@ -49,14 +49,14 @@ All `POST` routes take JSON and keep the phone number in the body (never the URL
 | Route | |
 | --- | --- |
 | `GET /services` | services with `remaining` seats |
-| `POST /lookup {phone, email?}` | registration (names, time; email masked) or 404. With `email`: checks it (403 if wrong), used before edit/cancel. 60/10 min per IP |
-| `POST /register {phone,email,names,serviceId}` | 201, 409 with the existing registration, or 409 quota full. 30 writes/10 min per IP |
-| `POST /update {phone,email,names,serviceId,newEmail?}` | change names/time/email; `email` must be the one it was registered with (403 otherwise) |
-| `POST /cancel {phone,email}` | delete, frees the seats; same email check |
+| `POST /lookup {phone, email?}` | registration (names, time, ticket; email masked) or 404. With `email`: checks it (403 if wrong), used before edit/cancel. 60/10 min per IP |
+| `POST /register {phone,email?,names,serviceId}` | 201, 409 with the existing registration, or 409 quota full. 30 writes/10 min per IP |
+| `POST /update {phone,email?,names,serviceId,newEmail?}` | change names/time/email; if the registration has an email, `email` must match it (403 otherwise) |
+| `POST /cancel {phone,email?}` | delete, frees the seats; same email check |
 | `GET /admin/registrations` | `Authorization: Bearer <ADMIN_PASSWORD>`; full list incl. emails, tickets, check-ins. 404 when `ADMIN_PASSWORD` is empty |
 | `POST /admin/checkin {phone,names,present}` | same header; ticks (or unticks) names at the door, returns `checkins` (`{name: time}`). Admin routes count only wrong passwords: 30/15 min per IP |
 
-The ticket (`ticket`, 10 hex chars, the QR's content) comes only with the full email: in the answer to register/update, or to `lookup` with the right email. A phone-only lookup never shows it.
+The ticket (`ticket`, 10 hex chars, the QR's content) comes with every registration answer, including a phone-only `lookup`, so "Cek Pendaftaran" shows the QR without asking for an email.
 
 One database with scc-cms: everything natal lives in the `scc` database under schema `natal` (`natal.services`, `natal.registrations`, `natal._migrations`). The API connects with `search_path=natal` (`api/src/env.ts`), so it never sees or touches scc's `public` tables and the two `_migrations` tables don't collide. After the event: `drop schema natal cascade;`.
 

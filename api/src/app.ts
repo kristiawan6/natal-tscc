@@ -25,11 +25,14 @@ const names = z
   .refine((n) => !hasDuplicate(n), DUPLICATE);
 const serviceId = z.number().int().positive();
 
-// The phone number finds a registration; the email it was made with is the key to change or cancel it.
+// The phone number finds a registration and shows its QR. Email is optional; if the registration has one, it is the key
+// to change or cancel it. ponytail: without an email, the phone alone edits or cancels (no OTP; phone isn't verified anyway).
 const lookupBody = z.object({ phone, email: email.optional() }); // with email: checks it (before edit/cancel)
-const registerBody = z.object({ phone, email, names, serviceId });
-const updateBody = z.object({ phone, email, newEmail: email.optional(), names, serviceId });
-const cancelBody = z.object({ phone, email });
+const registerBody = z.object({ phone, email: email.optional(), names, serviceId });
+const updateBody = z.object({ phone, email: email.optional(), newEmail: email.optional(), names, serviceId });
+const cancelBody = z.object({ phone, email: email.optional() });
+/** The registration's own email is the key when it has one; then `given` must match it. */
+const wrongKey = (own: string | null, given?: string) => !!own && own !== given;
 const WRONG_EMAIL = "Email tidak sesuai dengan pendaftaran nomor HP ini.";
 // The email is the key and names plus a hint are public, so guesses are capped per phone, whatever the IP.
 // Each check takes a slot atomically before comparing (parallel guesses can't slip past the count) and a right
@@ -39,15 +42,15 @@ const LOCKED = "Terlalu banyak email salah untuk nomor HP ini. Coba lagi dalam 1
 const guess = (p: string) => allow(`miss:${p}`, 10, 60 * 60);
 const right = (p: string) => refund(`miss:${p}`);
 
-type Row = { phone: string; email: string; names: string[]; service_id: number; name: string; time: string; ticket: string };
+type Row = { phone: string; email: string | null; names: string[]; service_id: number; name: string; time: string; ticket: string };
 
-/** `full` (the email was just given or checked): the real email and the ticket behind the QR; otherwise neither. */
+/** `full` (the email was just given or checked): the real email, otherwise masked. The ticket (QR) always comes along. */
 const toRegistration = (r: Row, full = false): Registration => ({
   phone: r.phone,
-  email: full ? r.email : maskEmail(r.email),
+  ...(r.email && { email: full ? r.email : maskEmail(r.email) }),
   names: r.names,
   service: { id: r.service_id, name: r.name, time: r.time },
-  ...(full && { ticket: r.ticket }),
+  ticket: r.ticket,
 });
 
 async function find(db: SQL, p: string): Promise<Row | undefined> {
@@ -111,7 +114,7 @@ app.post("/lookup", async (c) => {
   if (!row) return fail(c, 404, "Pendaftaran tidak ditemukan.");
   if (b.email) {
     if (!(await guess(b.phone))) return fail(c, 429, LOCKED);
-    if (b.email !== row.email) return fail(c, 403, WRONG_EMAIL);
+    if (b.email !== row.email) return fail(c, 403, WRONG_EMAIL); // also when it has none: nothing to unlock
     await right(b.phone);
   }
   return c.json({ registration: toRegistration(row, !!b.email) });
@@ -127,7 +130,7 @@ app.post("/register", async (c) => {
     if (existing) return { existing: toRegistration(existing) };
     if (!ok) return { ok };
     await tx`insert into registrations (phone, email, names, service_id)
-      values (${b.phone}, ${b.email}, ${b.names}::jsonb, ${b.serviceId})`;
+      values (${b.phone}, ${b.email ?? null}, ${b.names}::jsonb, ${b.serviceId})`;
     return { row: (await find(tx, b.phone))! };
   });
   if ("existing" in out) {
@@ -146,7 +149,7 @@ app.post("/update", async (c) => {
     const ok = await fits(tx, b.serviceId, b.names.length, b.phone);
     const cur = await find(tx, b.phone);
     if (!cur) return { missing: true as const };
-    if (cur.email !== b.email) return { wrong: true as const };
+    if (wrongKey(cur.email, b.email)) return { wrong: true as const };
     // Same service with no more seats than now is always allowed, even if capacity was lowered below what's taken.
     const shrinking = cur.service_id === b.serviceId && b.names.length <= cur.names.length;
     if (ok === null || (!ok && !shrinking)) return { ok };
@@ -175,7 +178,7 @@ app.post("/cancel", async (c) => {
     await tx`select id from services order by id for update`;
     const cur = await find(tx, b.phone);
     if (!cur) return 404;
-    if (cur.email !== b.email) return 403;
+    if (wrongKey(cur.email, b.email)) return 403;
     await tx`delete from registrations where phone = ${b.phone}`;
     return 200;
   });
