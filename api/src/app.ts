@@ -150,6 +150,8 @@ app.post("/update", async (c) => {
     const cur = await find(tx, b.phone);
     if (!cur) return { missing: true as const };
     if (wrongKey(cur.email, b.email)) return { wrong: true as const };
+    // Phone-only callers can't add a key: else a stranger with the number could lock its owner out.
+    if (!cur.email && b.newEmail) return { noKey: true as const };
     // Same service with no more seats than now is always allowed, even if capacity was lowered below what's taken.
     const shrinking = cur.service_id === b.serviceId && b.names.length <= cur.names.length;
     if (ok === null || (!ok && !shrinking)) return { ok };
@@ -164,6 +166,7 @@ app.post("/update", async (c) => {
   if ("wrong" in out) return fail(c, 403, WRONG_EMAIL);
   await right(b.phone);
   if ("missing" in out) return fail(c, 404, "Pendaftaran tidak ditemukan.");
+  if ("noKey" in out) return fail(c, 400, "Email hanya bisa diisi saat mendaftar.");
   if ("ok" in out) return fail(c, out.ok === null ? 400 : 409, out.ok === null ? "Jam ibadah tidak valid." : FULL);
   return c.json({ registration: toRegistration(out.row, true) });
 });

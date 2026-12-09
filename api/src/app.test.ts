@@ -210,10 +210,9 @@ describe.skipIf(!live)("registration flow", () => {
       res = await post("/update", { phone: p2, names: ["Opa Budi", "Oma Ani"], serviceId: 2 });
       expect(res.status).toBe(200);
       expect((await json(res)).registration.names).toEqual(["Opa Budi", "Oma Ani"]);
-      // Adding an email later makes it the key.
-      expect((await post("/update", { phone: p2, newEmail: "opa@email.com", names: ["Opa Budi"], serviceId: 2 })).status).toBe(200);
-      expect((await post("/cancel", { phone: p2 })).status).toBe(403);
-      expect((await post("/cancel", { phone: p2, email: "opa@email.com" })).status).toBe(200);
+      // The phone alone can't add an email (a stranger would lock the owner out).
+      expect((await post("/update", { phone: p2, newEmail: "orang@email.com", names: ["Opa Budi"], serviceId: 2 })).status).toBe(400);
+      expect((await post("/cancel", { phone: p2 })).status).toBe(200);
     } finally {
       await sql`delete from registrations where phone = ${p2}`;
       await redis.del(`natal:rl:miss:${p2}`);

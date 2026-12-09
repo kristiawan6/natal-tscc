@@ -538,7 +538,7 @@ function FormStep(props: {
           <span className="font-semibold tabular-nums">{phone}</span>
         </p>
 
-        <div>
+        {(!existing || existing.email) && <div>
           <label htmlFor="email" className="font-semibold">
             Alamat Email <span className="font-normal text-white/60">(opsional)</span>
           </label>
@@ -552,14 +552,14 @@ function FormStep(props: {
               setEmail(e.target.value);
               setError(undefined);
             }}
-            placeholder={existing?.email ? `Saat ini: ${props.auth ?? existing.email}` : "nama@email.com"}
+            placeholder={existing ? `Saat ini: ${props.auth ?? existing.email}` : "nama@email.com"}
             aria-describedby="email-hint"
             className={field}
           />
           <p id="email-hint" className={hint}>
-            {existing?.email ? "Kosongkan jika email tidak diubah." : "Boleh dikosongkan. Jika diisi, email ini diperlukan untuk mengubah atau membatalkan pendaftaran."}
+            {existing ? "Kosongkan jika email tidak diubah." : "Boleh dikosongkan. Jika diisi, email ini diperlukan untuk mengubah atau membatalkan pendaftaran."}
           </p>
-        </div>
+        </div>}
 
         <fieldset>
           <legend className="font-semibold">Nama Jemaat</legend>
